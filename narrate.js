@@ -203,13 +203,13 @@ async function load(model) {
   return pipeline('text-generation', model, { dtype: 'q8', device: 'wasm', progress_callback });
 }
 self.onmessage = async e => {
-  const { model, messages, maxTokens } = e.data;
+  const { model, messages, maxTokens, greedy } = e.data;
   try {
     if (!gen) gen = await load(model);
     self.postMessage({ type: 'start' });
     let text = '';
     const streamer = new TextStreamer(gen.tokenizer, { skip_prompt: true, skip_special_tokens: true, callback_function: t => { text += t; self.postMessage({ type: 'text', text }); } });
-    const out = await gen(messages, { max_new_tokens: maxTokens, do_sample: true, temperature: 0.8, top_p: 0.9, repetition_penalty: 1.1, streamer });
+    const out = await gen(messages, greedy ? { max_new_tokens: maxTokens, do_sample: false, repetition_penalty: 1.05, streamer } : { max_new_tokens: maxTokens, do_sample: true, temperature: 0.8, top_p: 0.9, repetition_penalty: 1.1, streamer });
     self.postMessage({ type: 'done', text: out[0].generated_text.at(-1).content });
   } catch (err) {
     self.postMessage({ type: 'error', message: String((err && err.message) || err) });
@@ -252,6 +252,22 @@ function scWriteLocal(segs, spoken) {
   });
 }
 function scDropWorker() { if (SC.worker) SC.worker.terminate(); SC.worker = null; }
+// 通用：用同一個瀏覽器 AI 跑一段對話（字幕翻譯也用這個），回傳原始文字
+function llmLocal(messages, maxTokens, greedy) {
+  clearTimeout(SC.idle);
+  return new Promise((resolve, reject) => {
+    if (!SC.worker) SC.worker = new Worker(URL.createObjectURL(new Blob([SC_WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
+    const w = SC.worker;
+    w.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'download') aiStatus('第一次使用，正在下載 AI…（約 570MB，之後不用再下載）', m.progress / 100);
+      else if (m.type === 'done') resolve(m.text);
+      else if (m.type === 'error') reject(new Error(m.message));
+    };
+    w.onerror = e => { e.preventDefault(); scDropWorker(); reject(new Error('load')); };
+    w.postMessage({ model: SC_MODEL, maxTokens, messages, greedy: !!greedy });
+  }).finally(() => { clearTimeout(SC.idle); SC.idle = setTimeout(scDropWorker, 120000); });
+}
 
 async function scWrite() {
   if (SC.busy) return;
@@ -337,7 +353,7 @@ function renderNarrateDialog() {
     box.append(h('label', { class: 'field', for: 'scLine' + i }, lab, ta));
   });
   box.append(h('h3', { text: '念稿方式' }));
-  chips(box, [['tts', '虛擬人聲念'], ['rec', '自己錄（提詞器）']], SC.how, v => { SC.how = v; saveScPrefs(); renderNarrateDialog(); });
+  chips(box, [['tts', '虛擬人聲念'], ['rec', '提詞器自己錄']], SC.how, v => { SC.how = v; saveScPrefs(); renderNarrateDialog(); });
   if (SC.how === 'tts') chips(box, [['f', '女聲'], ['m', '男聲']], SC.gender, v => { SC.gender = v; saveScPrefs(); });
   else box.append(h('p', { class: 'hint', text: '影片會從頭靜音播放，畫面上顯示現在這段要念的稿子，播完自動停止。' }));
   box.append(h('button', { class: 'btn wide', 'aria-pressed': String(SC.caps), text: SC.caps ? '同時加上字幕：開' : '同時加上字幕：關', onclick: () => { SC.caps = !SC.caps; saveScPrefs(); renderNarrateDialog(); } }));

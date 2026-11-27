@@ -1553,9 +1553,15 @@ function showTool(tool) {
   PV.style.cursor = activeBrush() || P.hslPick ? 'crosshair' : tool === 'cutout' && cutMovable() ? 'move' : 'default';
   if (wasCrop !== (tool === 'crop')) requestRender();
 }
+// 左邊工具列分成幾類，每類上面有一個小標題
+const PHOTO_GROUPS = [['基本', ['adjust', 'filter', 'crop']], ['人像', ['beauty', 'body', 'retouch', 'idphoto']], ['AI 工具', ['cutout', 'restore', 'remove', 'wm', 'sky', 'recolor', 'product', 'ocr']], ['加字畫圖', ['text', 'sticker', 'shape', 'brush', 'frame']]];
 function initPhoto() {
   const nav = $('#photoTools');
-  for (const [key, label] of PHOTO_TOOLS) {
+  const order = PHOTO_GROUPS.flatMap(g => g[1]), rank = k => { const i = order.indexOf(k); return i < 0 ? 99 : i; };
+  let grp = '';
+  for (const [key, label] of PHOTO_TOOLS.slice().sort((a, b) => rank(a[0]) - rank(b[0]))) {
+    const g = (PHOTO_GROUPS.find(x => x[1].includes(key)) || ['其他'])[0];
+    if (g !== grp) { nav.append(h('div', { class: 'tool-sep', text: g })); grp = g; }
     const b = h('button', { 'data-tool': key, 'aria-pressed': 'false', onclick: () => { P.sel = null; setPanelOff('photo', false); showTool(key); requestRender(); } });
     b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + TOOL_ICONS[key] + '</svg>';
     b.append(h('span', { text: label }));

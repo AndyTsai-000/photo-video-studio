@@ -84,27 +84,41 @@ function drawClip(ctx, c, local, W, H) {
   const cover = Math.max(W / rw, H / rh), contain = Math.min(W / rw, H / rh);
   const f = clipFilter(c), d = clipDur(c), prog = d > 0 ? clamp(local / d, 0, 1) : 0;
   const kb = c.kb === 'in' ? 1 + 0.18 * prog : c.kb === 'out' ? 1.18 - 0.18 * prog : 1;
-  const put = (sc, css, overlay) => {
-    const dw = sw * sc, dh = sh * sc;
-    ctx.save();
-    ctx.translate(W / 2, H / 2); ctx.rotate(c.rot * Math.PI / 180); ctx.scale(c.flip ? -1 : 1, 1);
-    if (HAS_FILTER) ctx.filter = css;
-    ctx.drawImage(c.el, -dw / 2, -dh / 2, dw, dh);
-    ctx.filter = 'none';
+  const put = (sc, css, overlay, tg, src, op) => {
+    const dw = sw * sc, dh = sh * sc, g = tg || ctx, [ox, oy] = followShift(c, dw, dh, W, H);
+    g.save();
+    g.translate(W / 2 + ox, H / 2 + oy); g.rotate(c.rot * Math.PI / 180); g.scale(c.flip ? -1 : 1, 1);
+    if (op) g.globalCompositeOperation = op;
+    if (HAS_FILTER && css) g.filter = css;
+    g.drawImage(src || c.el, -dw / 2, -dh / 2, dw, dh);
+    g.filter = 'none';
     if (overlay) {
-      ctx.globalCompositeOperation = 'soft-light';
-      ctx.fillStyle = overlay;
-      ctx.fillRect(-dw / 2, -dh / 2, dw, dh);
+      g.globalCompositeOperation = 'soft-light';
+      g.fillStyle = overlay;
+      g.fillRect(-dw / 2, -dh / 2, dw, dh);
     }
-    ctx.restore();
+    g.restore();
   };
   ctx.save();
   // 開頭淡入、結尾淡出分開設定（舊版的 fade 代表兩個都開）
   const fadeLen = Math.min(0.5, d / 2), fin = c.fadeIn || c.fade, fout = c.fadeOut || c.fade;
   if (fin || fout) ctx.globalAlpha = clamp(Math.min(fin ? local / fadeLen : 1, fout ? (d - local) / fadeLen : 1), 0, 1);
   // 模糊背景：先鋪一層放大、模糊的同一個畫面，再把完整畫面疊上去
-  if (c.fit === 'blur') blurBackdrop(ctx, c, sw, sh, cover * 1.1, f.css, W, H);
-  put((c.fit === 'cover' ? cover : contain) * c.zoom * kb, f.css, f.overlay);
+  const sc = (c.fit === 'cover' ? cover : contain) * c.zoom * kb;
+  const mask = c.bgx ? personMask(c.el) : null;
+  if (mask) {
+    // 人像去背：先畫新背景，再把「人」單獨疊上去
+    drawBgx(ctx, c, sw, sh, cover, f.css, W, H);
+    if (!V.personCv || V.personCv.width !== W || V.personCv.height !== H) V.personCv = mk(W, H);
+    const px = V.personCv.getContext('2d');
+    px.clearRect(0, 0, W, H);
+    put(sc, f.css, f.overlay, px);
+    put(sc, '', null, px, mask, 'destination-in');
+    ctx.drawImage(V.personCv, 0, 0);
+  } else {
+    if (c.fit === 'blur') blurBackdrop(ctx, c, sw, sh, cover * 1.1, f.css, W, H);
+    put(sc, f.css, f.overlay);
+  }
   if (c.vig) {
     const diag = Math.hypot(W, H) / 2, g = ctx.createRadialGradient(W / 2, H / 2, diag * 0.45, W / 2, H / 2, diag);
     g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,' + (c.vig / 100 * 0.85) + ')');
@@ -114,7 +128,7 @@ function drawClip(ctx, c, local, W, H) {
 }
 // 模糊背景：先把畫面畫進很小的畫布再放大，放大時自然變模糊。
 // 直接在大畫布上用 blur 濾鏡非常耗效能，1080p 以上匯出會跟不上、影片變卡
-function blurBackdrop(ctx, c, sw, sh, sc, css, W, H) {
+function blurBackdrop(ctx, c, sw, sh, sc, css, W, H, light) {
   const k = 1 / 12, bw = Math.max(8, Math.round(W * k)), bh = Math.max(8, Math.round(H * k));
   if (!V.blurCv) V.blurCv = mk(bw, bh);
   const b = V.blurCv;
@@ -123,11 +137,11 @@ function blurBackdrop(ctx, c, sw, sh, sc, css, W, H) {
   x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.fillStyle = '#000'; x.fillRect(0, 0, bw, bh);
   x.save();
   x.translate(bw / 2, bh / 2); x.rotate(c.rot * Math.PI / 180); x.scale(c.flip ? -1 : 1, 1);
-  if (HAS_FILTER) x.filter = (css === 'none' ? '' : css + ' ') + 'blur(1.5px) brightness(.65)';
+  if (HAS_FILTER) x.filter = (css === 'none' ? '' : css + ' ') + (light ? 'blur(1px)' : 'blur(1.5px) brightness(.65)');
   x.drawImage(c.el, -dw / 2, -dh / 2, dw, dh);
   x.restore();
   x.filter = 'none';
-  if (!HAS_FILTER) { x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(0, 0, bw, bh); }
+  if (!HAS_FILTER && !light) { x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(0, 0, bw, bh); }
   ctx.save();
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(b, 0, 0, W, H);
@@ -147,7 +161,17 @@ function drawFrame() {
     if (!tr) drawClip(vctx, c, L.local, W, H);
     else {
       if (!V.layer || V.layer.width !== W || V.layer.height !== H) V.layer = mk(W, H);
-      const lx = V.layer.getContext('2d'), p = easeOut(L.local / T), prev = V.prevFrame;
+      const lx = V.layer.getContext('2d'), p = easeOut(L.local / T);
+      let prev = V.prevFrame;
+      // 上一段還在繼續播（交叉淡化）：用它現在的畫面，不用停住的最後一格
+      const xf = V.xf && V.xf.next === c && V.xf.clip.el.readyState >= 2 ? V.xf.clip : null;
+      if (xf) {
+        if (!V.layer2 || V.layer2.width !== W || V.layer2.height !== H) V.layer2 = mk(W, H);
+        const l2 = V.layer2.getContext('2d');
+        l2.fillStyle = '#000000'; l2.fillRect(0, 0, W, H);
+        drawClip(l2, { ...xf, fadeOut: false, fade: false }, clipDur(xf) + L.local, W, H);
+        prev = V.layer2;
+      }
       lx.fillStyle = '#000000'; lx.fillRect(0, 0, W, H);
       drawClip(lx, c, L.local, W, H);
       vctx.save();
@@ -159,6 +183,7 @@ function drawFrame() {
       vctx.restore();
     }
   }
+  if (V.overlays.length) drawOverlays(vctx, W, H);
   if (V.clean) return;   // 擷取畫面時不要文字和浮水印
   for (const tx of V.texts) {
     if (!c || tx.clip !== c.id) continue;
@@ -167,11 +192,11 @@ function drawFrame() {
     const st = tx.auto ? c.cap : tx, anim = tx.auto ? 'none' : (st.anim || 'fade');
     const tin = clamp((L.local - sp.s) / 0.35, 0, 1), tout = clamp((sp.e - L.local) / 0.25, 0, 1), e = easeOut(tin);
     const a = anim === 'none' ? 1 : Math.min(anim === 'type' ? 1 : tin, tout);
-    const lines = tx.text.split('\n');
+    const body = capText(tx), lines = body.split('\n');
     let size = H * st.size / 100, shown = lines;
     if (anim === 'type') {
-      const n = Math.ceil(tx.text.length * clamp((L.local - sp.s) / Math.max(0.3, (sp.e - sp.s) * 0.6), 0, 1));
-      shown = tx.text.slice(0, n).split('\n');
+      const n = Math.ceil(body.length * clamp((L.local - sp.s) / Math.max(0.3, (sp.e - sp.s) * 0.6), 0, 1));
+      shown = body.slice(0, n).split('\n');
     }
     vctx.save();
     const fam = FONTS[st.font || 'hei'][1];
@@ -233,20 +258,38 @@ function setGain(el, vol) {
 
 // ── 播放 ──
 function activate(c, local) {
-  if (V.active && V.active.kind === 'video' && V.active.el !== c.el) V.active.el.pause();
+  const prev = V.active;
+  if (prev && prev.alt && prev.alt !== c.alt) prev.alt.pause();
+  endXfade();
+  if (prev && prev.kind === 'video' && prev.el !== c.el) {
+    // 交叉淡化：下一段有轉場、上一段後面還有畫面，就讓它靜音繼續播一下，兩段一起淡入淡出
+    if (V.playing && c.trans && c.trans !== 'none' && V.clips[V.clips.indexOf(c) - 1] === prev && prev.el.currentTime < prev.srcDur - 0.1) { V.xf = { clip: prev, next: c }; setGain(prev.el, 0); }
+    else prev.el.pause();
+  }
   V.active = c; V.ctEl = null;
   if (c.kind !== 'video') return;
   const v = c.el, want = c.in + local * c.speed;
   if (Math.abs(v.currentTime - want) > 0.08) v.currentTime = want;
   v.playbackRate = c.speed;
-  setGain(v, c.vol);
+  setGain(v, c.alt ? 0 : c.vol);
   v.play().catch(() => {});
+  if (c.alt) { c.alt.playbackRate = c.speed; setGain(c.alt, c.vol); c.alt.currentTime = want; c.alt.play().catch(() => {}); }
+}
+function endXfade() { if (V.xf) { if (V.xf.clip.el !== (V.active && V.active.el)) V.xf.clip.el.pause(); V.xf = null; } }
+// 替代音軌（降噪、人聲分離、變聲後的聲音）跟著影片的時間走
+function syncAlt(c) {
+  const a = c.alt, v = c.el;
+  if (!a) return;
+  if (v.paused || v.seeking || V.hold) { if (!a.paused) a.pause(); return; }
+  if (Math.abs(a.currentTime - v.currentTime) > 0.12) a.currentTime = v.currentTime;
+  if (a.paused) a.play().catch(() => {});
 }
 // 影片以外的聲音：一首配樂，加上任意多段錄音、虛擬人聲。每一段有自己在時間軸上的開始時間
 function audioItems() {
   const list = [];
   if (V.music) list.push({ el: V.music.el, start: 0, offset: V.music.offset, dur: V.music.dur, vol: V.music.vol });
   for (const v of V.voices) list.push({ el: v.el, start: v.start, offset: 0, dur: v.dur, vol: v.vol });
+  for (const o of V.overlays) if (o.kind === 'video') list.push({ el: o.el, start: o.start, offset: o.in, dur: o.out, vol: o.vol });
   return list;
 }
 // 讓每一段聲音跟上播放頭：該響的開始播、不該響的停下來。hard 表示剛跳過時間，位置要重新對準
@@ -275,6 +318,8 @@ function play() {
 function pause() {
   V.playing = false;
   if (V.active && V.active.kind === 'video') V.active.el.pause();
+  if (V.active && V.active.alt) V.active.alt.pause();
+  endXfade();
   V.active = null;
   for (const a of audioItems()) a.el.pause();
   $('#playBtn').textContent = '播放';
@@ -296,7 +341,9 @@ function tick(now) {
       if (v.currentTime >= c.out - 0.02 || v.ended) V.t = L.start + clipDur(c) + 0.0005;
       else V.t = Math.max(V.t, L.start + Math.max(0, (v.currentTime - c.in) / c.speed));
     }
+    syncAlt(c);
   } else if (!V.hold) V.t += dt;
+  if (V.xf && (V.xf.next !== c || L.local >= TRANS_DUR)) endXfade();
   preroll(L, now);
   const held = exportHold(c, now);
   if (!held) syncAudio(false);
@@ -333,6 +380,7 @@ function exportHold(c, now) {
     else if (v.currentTime !== V.ct) { V.ctMoved = !v.seeking && Math.abs(v.currentTime - V.ct) < 1; V.ct = v.currentTime; V.ctAt = now; }
     stuck = v.seeking || v.readyState < 2 || (v.paused && !v.ended && v.currentTime < c.out - 0.02) || !V.ctMoved || now - V.ctAt > 400;
   }
+  if (V.exporting && !V.gif) for (const o of V.overlays) if (o.kind === 'video' && overOn(o, V.t) && (o.el.seeking || o.el.readyState < 2)) stuck = true;
   stuck = stuck || busy;
   if (stuck && !V.hold) {
     V.hold = now;
@@ -372,6 +420,7 @@ function seek(t) {
       const want = L.clip.in + L.local * L.clip.speed;
       if (Math.abs(L.clip.el.currentTime - want) > 0.02) L.clip.el.currentTime = want;
     }
+    for (const o of V.overlays) if (o.kind === 'video' && overOn(o, V.t)) { const w = o.in + V.t - o.start; if (Math.abs(o.el.currentTime - w) > 0.05) o.el.currentTime = w; }
   }
   drawFrame(); updatePlayhead();
 }
@@ -440,6 +489,8 @@ async function addMedia(files) {
   }
   rebuildTL(); vPanel(); seek(V.t);
   vCommit();
+  // 從首頁「快速開始」進來的：素材加好就接著做那件事
+  if (V.onAdded && V.clips.length) { const f = V.onAdded; V.onAdded = null; setTimeout(f, 60); }
 }
 
 // ── 時間軸 ──
@@ -489,6 +540,15 @@ function rebuildTL() {
     }));
   }
   tv.hidden = !V.voices.length;
+  const to = $('#tlOver');
+  to.replaceChildren();
+  for (const o of V.overlays) {
+    to.append(h('div', {
+      class: 'obar', 'data-over': o.id, 'aria-selected': String(V.selOver === o.id), title: o.name,
+      style: 'left:' + o.start * pps + 'px;width:' + Math.max(14, (o.out - o.in) * pps - 1) + 'px', text: '畫中畫　' + o.name
+    }));
+  }
+  to.hidden = !V.overlays.length;
   const tm = $('#tlMusic');
   tm.replaceChildren();
   if (V.music) tm.append(h('div', { class: 'mbar', style: 'width:' + Math.max(40, Math.min(V.music.dur ? V.music.dur - V.music.offset : total, total) * pps) + 'px', text: '配樂　' + V.music.name }));
@@ -599,10 +659,10 @@ function addFreezeFrame() {
   inner.addEventListener('contextmenu', e => { if (e.target.closest('[data-clip]')) e.preventDefault(); });
   inner.addEventListener('pointerdown', e => {
     clearTimeout(hold);
-    const clipEl = e.target.closest('[data-clip]'), textEl = e.target.closest('[data-text]'), voiceEl = e.target.closest('[data-voice]');
-    const sel = clipEl ? +clipEl.dataset.clip : null, selText = textEl ? +textEl.dataset.text : null, selVoice = voiceEl ? +voiceEl.dataset.voice : null;
-    if ((clipEl || textEl || voiceEl) && (V.sel !== sel || V.selText !== selText || V.selVoice !== selVoice)) {
-      V.sel = sel; V.selText = selText; V.selVoice = selVoice;
+    const clipEl = e.target.closest('[data-clip]'), textEl = e.target.closest('[data-text]'), voiceEl = e.target.closest('[data-voice]'), overEl = e.target.closest('[data-over]');
+    const sel = clipEl ? +clipEl.dataset.clip : null, selText = textEl ? +textEl.dataset.text : null, selVoice = voiceEl ? +voiceEl.dataset.voice : null, selOver = overEl ? +overEl.dataset.over : null;
+    if ((clipEl || textEl || voiceEl || overEl) && (V.sel !== sel || V.selText !== selText || V.selVoice !== selVoice || V.selOver !== selOver)) {
+      V.sel = sel; V.selText = selText; V.selVoice = selVoice; V.selOver = selOver;
       rebuildTL(); vPanel();
     }
     seek(at(e));
@@ -674,7 +734,8 @@ function addFreezeFrame() {
   $('#delBtn').addEventListener('click', deleteVideoSelection);
 })();
 function deleteVideoSelection() {
-  if (V.selVoice) { const v = V.voices.find(x => x.id === V.selVoice); if (v) v.el.pause(); V.voices = V.voices.filter(x => x.id !== V.selVoice); V.selVoice = null; }
+  if (V.selOver) { const o = V.overlays.find(x => x.id === V.selOver); if (o && o.kind === 'video') o.el.pause(); V.overlays = V.overlays.filter(x => x.id !== V.selOver); V.selOver = null; }
+  else if (V.selVoice) { const v = V.voices.find(x => x.id === V.selVoice); if (v) v.el.pause(); V.voices = V.voices.filter(x => x.id !== V.selVoice); V.selVoice = null; }
   else if (V.selText) { V.texts = V.texts.filter(t => t.id !== V.selText); V.selText = null; }
   else if (V.sel) { pause(); V.clips = V.clips.filter(c => c.id !== V.sel); V.texts = V.texts.filter(t => t.clip !== V.sel); V.sel = null; }
   else { toast('先在時間軸上點選片段或文字'); return; }
@@ -688,12 +749,15 @@ function vPanel() {
   el.replaceChildren();
   const clip = V.clips.find(c => c.id === V.sel), text = V.texts.find(t => t.id === V.selText);
   const refresh = () => { rebuildTL(); drawFrame(); };
+  if (!clip && !text && V.selOver && overlayPanel(root)) return;
   const voice = !clip && !text ? V.voices.find(v => v.id === V.selVoice) : null;
   if (voice) {
     el.append(h('h2', { text: voice.kind === 'tts' ? '虛擬人聲' : '錄音' }), h('p', { text: voice.text || voice.name }));
     el.append(h('button', { class: 'btn primary wide', text: '從這段的開頭播放', onclick: () => { pause(); seek(voice.start); play(); } }));
     slider(el, { label: '音量', min: 0, max: 200, step: 5, value: Math.round(voice.vol * 100), def: 100, fmt: v => v + '%', onInput: v => { voice.vol = v / 100; setGain(voice.el, voice.vol); } });
     slider(el, { label: '開始時間', min: 0, max: Math.max(0.1, totalDur()), step: 0.1, value: voice.start, fmt: v => fmtTime(v), onStart: pause, onInput: v => { voice.start = v; rebuildTL(); } });
+    el.append(h('h3', { text: '變聲' }));
+    chips(el, AFX_FX, voice.fx || 'none', v => setVoiceFx(voice, v));
     el.append(h('button', { class: 'btn wide', text: '移到播放頭的位置（' + fmtTime(V.t) + '）', onclick: () => { pause(); voice.start = clamp(V.t, 0, Math.max(0, totalDur() - 0.1)); rebuildTL(); vPanel(); } }));
     el.append(h('p', { text: '長度 ' + voice.dur.toFixed(1) + ' 秒。超過影片結尾的部分不會被匯出。' }));
     el.append(h('button', { class: 'btn danger wide', text: '刪除這段' + (voice.kind === 'tts' ? '人聲' : '錄音'), onclick: deleteVideoSelection }));
@@ -709,10 +773,11 @@ function vPanel() {
       slider(el, { label: '起點', min: 0, max: clip.srcDur, step: 0.05, value: clip.in, fmt, onStart: pause, onInput: v => { clip.in = Math.min(v, clip.out - 0.1); rebuildTL(); seek(clipStart(clip)); } });
       slider(el, { label: '終點', min: 0, max: clip.srcDur, step: 0.05, value: clip.out, fmt, onStart: pause, onInput: v => { clip.out = Math.max(v, clip.in + 0.1); rebuildTL(); seek(clipStart(clip) + clipDur(clip) - 0.03); } });
       slider(el, { label: '速度', min: 0.25, max: 3, step: 0.25, value: clip.speed, def: 1, fmt: v => v + ' 倍', onStart: pause, onInput: v => { clip.speed = v; rebuildTL(); seek(V.t); } });
-      slider(el, { label: '原聲音量', min: 0, max: 200, step: 5, value: Math.round(clip.vol * 100), def: 100, fmt: v => v + '%', onInput: v => { clip.vol = v / 100; if (V.active === clip) setGain(clip.el, clip.vol); } });
+      slider(el, { label: '原聲音量', min: 0, max: 200, step: 5, value: Math.round(clip.vol * 100), def: 100, fmt: v => v + '%', onInput: v => { clip.vol = v / 100; if (V.active === clip) setGain(clip.alt || clip.el, clip.vol); } });
     } else {
       slider(el, { label: '顯示長度', min: 0.5, max: 15, step: 0.5, value: clip.out, def: 3, fmt: v => v + ' 秒', onStart: pause, onInput: v => { clip.out = v; rebuildTL(); seek(Math.min(V.t, totalDur())); } });
     }
+    smartPanel(root, clip);
     el = group(root, 'clip.text', '文字');
     el.append(h('button', { class: 'btn primary wide', text: '加一段文字', onclick: () => addClipText(clip) }));
     const mine = V.texts.filter(t => t.clip === clip.id && !t.auto);
@@ -800,13 +865,15 @@ function vPanel() {
 
   el.append(h('h2', { text: '影片設定' }));
   // 加入素材統一用上方的「加入素材」，這裡不再放一顆一樣的
-  el.append(h('button', {
-    class: 'btn wide', text: '在播放頭的片段加一段文字', onclick: () => {
-      const L = locate(Math.min(V.t, Math.max(0, totalDur() - 0.001)));
-      if (!L.clip) { toast('先加入影片或圖片'); return; }
-      addClipText(L.clip);
-    }
-  }));
+  el.append(h('div', { class: 'btn-row two' },
+    h('button', {
+      class: 'btn', text: '加文字', title: '在播放頭的片段加一段文字', onclick: () => {
+        const L = locate(Math.min(V.t, Math.max(0, totalDur() - 0.001)));
+        if (!L.clip) { toast('先加入影片或圖片'); return; }
+        addClipText(L.clip);
+      }
+    }),
+    h('button', { class: 'btn', text: '畫中畫／綠幕', title: '在影片上疊一段影片或圖片，可以去掉綠幕', onclick: addOverlayFile })));
   el.append(h('h3', { text: '加入聲音' }));
   const sound = h('div', { class: 'btn-row two' });
   el.append(sound);
@@ -846,6 +913,13 @@ function vPanel() {
     }
     el.append(h('button', { class: 'btn danger wide', text: '移除配樂', onclick: () => { m.el.pause(); V.music = null; rebuildTL(); vPanel(); } }));
   }
+  el = group(root, 'proj.smart', '智慧工具');
+  if (V.clips.some(c => c.kind === 'video')) {
+    el.append(h('button', { class: 'btn wide', text: '剪掉所有影片的停頓和贅字', onclick: () => cutPausesUI(V.clips.filter(c => c.kind === 'video'), V.gapLen || 0.7) }));
+    chips(el, [[0.4, '剪得緊湊'], [0.7, '適中'], [1.2, '只剪長停頓']], V.gapLen || 0.7, v => { V.gapLen = v; });
+  }
+  el.append(h('button', { class: 'btn wide', text: '智慧裁切：每段畫面都跟著人物移動', onclick: () => smartReframe(V.clips.slice()) }));
+  el.append(h('p', { class: 'hint', text: '橫式影片改成直式 9:16 時特別好用：人走到哪，畫面就跟到哪。' }));
   el = group(root, 'proj.aspect', '畫面比例');
   chips(el, [['16:9', '橫式 16:9'], ['9:16', '直式 9:16'], ['1:1', '方形 1:1'], ['4:5', '4:5']], V.aspect, v => { V.aspect = v; setVideoSize(); });
   const shotBody = group(root, 'proj.shot', '擷取畫面、定格、字幕檔');
@@ -884,6 +958,7 @@ function vPanel() {
     el.append(h('h3', { text: '辨識品質（第一次需下載）' }));
     chips(el, STT_MODELS, STT.model, v => { STT.model = v; saveSttPrefs(); });
   }
+  translatePanel(el);
   el = root;
   el.append(h('p', { text: '點時間軸上的片段可以修剪、變速、套濾鏡、加文字。按空白鍵播放或暫停。' }));
 }
@@ -1309,7 +1384,7 @@ function exportSrt() {
     for (const tx of V.texts) {
       if (tx.clip !== c.id) continue;
       const sp = textLocal(tx, c);
-      if (sp) rows.push([cs + sp.s, cs + sp.e, tx.text]);
+      if (sp) rows.push([cs + sp.s, cs + sp.e, capText(tx)]);
     }
     cs += clipDur(c);
   }
@@ -1358,7 +1433,8 @@ function newVideoProject() {
   if (typeof cancelStt === 'function') cancelStt();
   if (V.music) V.music.el.pause();
   for (const v of V.voices) v.el.pause();
-  V.clips = []; V.texts = []; V.music = null; V.voices = []; V.sel = V.selText = V.selVoice = null; V.t = 0;
+  for (const o of V.overlays) if (o.kind === 'video') o.el.pause();
+  V.clips = []; V.texts = []; V.music = null; V.voices = []; V.overlays = []; V.sel = V.selText = V.selVoice = V.selOver = null; V.t = 0; V.capShow = 'orig'; V.trLang = null;
   if (typeof AU !== 'undefined') AU.made = false;
   VH.undo = []; VH.redo = []; VH.last = null; VH.key = '';
   rebuildTL(); vPanel(); seek(0); vCommit();

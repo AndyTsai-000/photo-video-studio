@@ -6,7 +6,7 @@ async function addVoice(blob, name, kind, start, text) {
   const pcm = await decodeMono48k(blob), el = new Audio();
   el.preload = 'auto';
   el.src = URL.createObjectURL(pcmToWav(pcm, 48000));
-  const v = { id: ++vid, kind, el, name, vol: 1, dur: pcm.length / 48000, start: clamp(start, 0, Math.max(0, totalDur() - 0.1)), text: text || '' };
+  const v = { id: ++vid, kind, el, name, vol: 1, dur: pcm.length / 48000, start: clamp(start, 0, Math.max(0, totalDur() - 0.1)), text: text || '', pcm0: pcm, fx: 'none' };
   V.voices.push(v);
   V.sel = V.selText = null; V.selVoice = v.id;
   rebuildTL(); vPanel();
