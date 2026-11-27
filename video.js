@@ -257,6 +257,17 @@ function setGain(el, vol) {
 }
 
 // ── 播放 ──
+// 逐格匯出（聲音已經離線混好）時，畫面跟不上就把整個時間軸放慢播，V.rate 是倍率
+const offlineExport = () => !!(V.exporting && V.enc && V.enc.offline);
+// 接近片段交界、畫中畫開始或結束時先放慢：那幾格要啟動新影片或新效果，比較花時間
+function nearEvent() {
+  const t = V.t, win = 0.3;
+  let s = 0;
+  for (const c of V.clips) { s += clipDur(c); if (Math.abs(s - t) < win) return true; if (s > t + win) break; }
+  for (const o of V.overlays) { if (Math.abs(o.start - t) < win || Math.abs(o.start + o.out - o.in - t) < win) return true; }
+  return false;
+}
+const playRate = () => offlineExport() ? V.rate * (nearEvent() ? 0.4 : 1) : 1;
 function activate(c, local) {
   const prev = V.active;
   if (prev && prev.alt && prev.alt !== c.alt) prev.alt.pause();
@@ -270,17 +281,17 @@ function activate(c, local) {
   if (c.kind !== 'video') return;
   const v = c.el, want = c.in + local * c.speed;
   if (Math.abs(v.currentTime - want) > 0.08) v.currentTime = want;
-  v.playbackRate = c.speed;
+  v.playbackRate = c.speed * playRate();
   setGain(v, c.alt ? 0 : c.vol);
   v.play().catch(() => {});
-  if (c.alt) { c.alt.playbackRate = c.speed; setGain(c.alt, c.vol); c.alt.currentTime = want; c.alt.play().catch(() => {}); }
+  if (c.alt && !offlineExport()) { c.alt.playbackRate = c.speed; setGain(c.alt, c.vol); c.alt.currentTime = want; c.alt.play().catch(() => {}); }
 }
 function endXfade() { if (V.xf) { if (V.xf.clip.el !== (V.active && V.active.el)) V.xf.clip.el.pause(); V.xf = null; } }
 // 替代音軌（降噪、人聲分離、變聲後的聲音）跟著影片的時間走
 function syncAlt(c) {
   const a = c.alt, v = c.el;
   if (!a) return;
-  if (v.paused || v.seeking || V.hold) { if (!a.paused) a.pause(); return; }
+  if (v.paused || v.seeking || V.hold || offlineExport()) { if (!a.paused) a.pause(); return; }
   if (Math.abs(a.currentTime - v.currentTime) > 0.12) a.currentTime = v.currentTime;
   if (a.paused) a.play().catch(() => {});
 }
@@ -289,14 +300,17 @@ function audioItems() {
   const list = [];
   if (V.music) list.push({ el: V.music.el, start: 0, offset: V.music.offset, dur: V.music.dur, vol: V.music.vol });
   for (const v of V.voices) list.push({ el: v.el, start: v.start, offset: 0, dur: v.dur, vol: v.vol });
-  for (const o of V.overlays) if (o.kind === 'video') list.push({ el: o.el, start: o.start, offset: o.in, dur: o.out, vol: o.vol });
+  for (const o of V.overlays) if (o.kind === 'video') list.push({ el: o.el, start: o.start, offset: o.in, dur: o.out, vol: o.vol, vid: true });
   return list;
 }
 // 讓每一段聲音跟上播放頭：該響的開始播、不該響的停下來。hard 表示剛跳過時間，位置要重新對準
 function syncAudio(hard) {
+  const off = offlineExport();
   for (const a of audioItems()) {
-    const local = V.t - a.start + a.offset, on = V.playing && V.t >= a.start && local < a.dur - 0.03;
+    const local = V.t - a.start + a.offset, on = V.playing && V.t >= a.start && local < a.dur - 0.03 && (!off || a.vid);
     if (on) {
+      if (off) { const pr = playRate(); if (Math.abs(a.el.playbackRate - pr) > 0.005) a.el.playbackRate = pr; if (!a.el.paused && Math.abs(a.el.currentTime - local) > 0.25) a.el.currentTime = local; }
+      else if (a.vid && a.el.playbackRate !== 1) a.el.playbackRate = 1;
       if (a.el.paused || hard) {
         setGain(a.el, a.vol);
         if (Math.abs(a.el.currentTime - local) > 0.15) a.el.currentTime = local;
@@ -326,13 +340,25 @@ function pause() {
 }
 function tick(now) {
   if (!V.playing) return;
-  const dt = Math.min(0.1, (now - V.lastTs) / 1000);
+  const rawDt = (now - V.lastTs) / 1000, dt = Math.min(0.1, rawDt);
   V.lastTs = now;
+  // 逐格匯出：這一輪畫面花的時間，影片會往前走多少格？快要超過一格就先放慢，不要等到漏格才調
+  if (offlineExport() && V.enc.on && !V.hold) {
+    // 留一半的餘裕：偶爾有一輪特別慢（例如瀏覽器整理記憶體）也不會漏格
+    const adv = rawDt * V.rate * V.enc.fps;
+    V.enc.adv = Math.max(adv, (V.enc.adv || 0) * 0.9);
+    if (adv > 0.8) { V.rate = Math.max(0.15, V.rate * Math.min(0.9, 0.6 / adv)); V.enc.good = 0; }
+  }
   const total = totalDur(), L = locate(V.t), c = L.clip;
   if (!c) { finishPlayback(total); return; }
   if (V.active !== c) activate(c, L.local);
   if (c.kind === 'video') {
     const v = c.el;
+    if (offlineExport()) {
+      const pr = playRate(), want = c.speed * pr;
+      if (Math.abs(v.playbackRate - want) > 0.005) v.playbackRate = want;
+      if (V.xf && Math.abs(V.xf.clip.el.playbackRate - V.xf.clip.speed * pr) > 0.005) V.xf.clip.el.playbackRate = V.xf.clip.speed * pr;
+    }
     if (v.paused && !v.ended && !V.busyPaused && v.currentTime < c.out - 0.02 && now - (V.retryAt || 0) > 500) {
       V.retryAt = now;
       v.play().catch(err => { if (err && err.name === 'NotAllowedError' && V.playing) askTapToPlay(v); });
@@ -342,7 +368,7 @@ function tick(now) {
       else V.t = Math.max(V.t, L.start + Math.max(0, (v.currentTime - c.in) / c.speed));
     }
     syncAlt(c);
-  } else if (!V.hold) V.t += dt;
+  } else if (!V.hold) V.t += offlineExport() ? Math.min(dt * playRate(), 0.95 / V.enc.fps) : dt;   // 圖片的時間由程式控制，逐格匯出時一輪最多走一格
   if (V.xf && (V.xf.next !== c || L.local >= TRANS_DUR)) endXfade();
   preroll(L, now);
   const held = exportHold(c, now);
@@ -353,7 +379,7 @@ function tick(now) {
   const nx = V.clips[L.idx + 1];
   if (nx && nx.trans && nx.trans !== 'none' && V.t >= L.start + clipDur(c)) { V.prevFrame = cloneCanvas(VC); V.prevFor = nx.id; }
   drawFrame(); updatePlayhead();
-  if (!held) encodeFrame(false);
+  if (!held || offlineExport()) encodeFrame(false);   // 逐格匯出：暫停等待的那一輪畫面也是對的，照樣送出，才不會少一格
   if (V.gif && gifGrab()) return;
   requestAnimationFrame(tick);
 }
@@ -993,7 +1019,7 @@ async function encoderWorks(cfg) {
   finally { try { if (ve && ve.state !== 'closed') ve.close(); } catch (e) { /* 略過 */ } }
 }
 // noAudio：只有畫面的影片（拼圖影片），不需要聲音編碼器，手機比較常支援
-async function makeMp4Encoder(w, hh, fps, bitrate, noAudio) {
+async function makeMp4Encoder(w, hh, fps, bitrate, noAudio, offline) {
   if (!window.VideoEncoder || !window.VideoFrame) return null;
   if (!noAudio && (!window.AudioEncoder || !window.AudioData || !V.audio)) return null;
   try { await loadMuxer(); } catch (e) { return null; }
@@ -1019,7 +1045,7 @@ async function makeMp4Encoder(w, hh, fps, bitrate, noAudio) {
     E.ve.configure(vcfg);
     return E;
   }
-  const sr = V.audio.ac.sampleRate, acfg = { codec: 'mp4a.40.2', sampleRate: sr, numberOfChannels: 2, bitrate: 160000 };
+  const sr = offline ? 48000 : V.audio.ac.sampleRate, acfg = { codec: 'mp4a.40.2', sampleRate: sr, numberOfChannels: 2, bitrate: 160000 };
   let audioOk = false;
   try { audioOk = (await AudioEncoder.isConfigSupported(acfg)).supported; } catch (e) { audioOk = false; }
   if (!vcfg || !audioOk) return null;
@@ -1034,6 +1060,7 @@ async function makeMp4Encoder(w, hh, fps, bitrate, noAudio) {
   E.ve.configure(vcfg);
   E.ae = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: e => { E.error = e; } });
   E.ae.configure(acfg);
+  if (offline) { E.offline = true; return E; }
   // 從總音量節點分接出聲音資料餵給編碼器
   const ac = V.audio.ac;
   E.tap = ac.createScriptProcessor(4096, 2, 2);
@@ -1051,10 +1078,26 @@ async function makeMp4Encoder(w, hh, fps, bitrate, noAudio) {
   };
   return E;
 }
+// 離線混好的聲音整段送進編碼器（太大聲的地方輕輕壓住，不要爆音）
+function encodeMix(E, mix) {
+  const [L, R] = mix, n = L.length, step = 4800;
+  for (let i = 0; i < n; i += step) {
+    const m = Math.min(step, n - i), d = new Float32Array(m * 2);
+    for (let k = 0; k < m; k++) {
+      const l = L[i + k], r = R[i + k];
+      d[k] = l > 0.95 || l < -0.95 ? Math.tanh(l) : l;
+      d[m + k] = r > 0.95 || r < -0.95 ? Math.tanh(r) : r;
+    }
+    const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: m, numberOfChannels: 2, timestamp: Math.round(i / 48000 * 1e6), data: d });
+    E.ae.encode(ad); ad.close();
+  }
+}
 // 播放迴圈每畫完一格就呼叫：照設定的格數把畫布送進編碼器
 function encodeFrame(force) {
   const E = V.enc;
-  if (!E || !E.on || E.error || E.paused) return;
+  if (!E || !E.on || E.error) return;
+  if (E.offline) { encodeByContent(E, force); return; }
+  if (E.paused) return;
   const n = Math.floor((performance.now() - E.t0) / 1000 * E.fps);
   if (n <= E.last && !force) return;
   if (E.ve.encodeQueueSize > 12) return;   // 電腦編不過來時跳過這一格，不讓記憶體堆積
@@ -1065,6 +1108,42 @@ function encodeFrame(force) {
   const frame = new VideoFrame(E.src || VC, { timestamp: Math.round(idx * 1e6 / E.fps), duration: Math.round(1e6 / E.fps) });
   try { E.ve.encode(frame, { keyFrame: key }); } catch (e) { E.error = e; }
   frame.close();
+}
+// 逐格匯出：第幾格由「畫面上是影片的第幾秒」決定，跟電腦快慢無關。
+// 有格子漏掉（這一輪畫太久，影片已經往前跑了）就把播放放慢；連續順利就慢慢加快回原速
+function encodeByContent(E, force) {
+  const idx = force ? Math.max(E.last + 1, Math.round(totalDur() * E.fps) - 1) : Math.round(V.t * E.fps);
+  if (idx <= E.last) return;
+  // 影片正在跳轉、還沒有畫面：畫布上是舊的那一格，這時候不能送
+  const a = V.active;
+  if (!force && a && a.kind === 'video' && (a.el.seeking || a.el.readyState < 2)) return;
+  const gap = force ? 0 : idx - E.last - 1;
+  if (gap > 0) { V.rate = Math.max(0.15, V.rate * (gap > 2 ? 0.5 : 0.75)); E.good = 0; E.gaps = (E.gaps || 0) + gap; }
+  else if (++E.good > 20 && V.rate < 1 && (E.adv || 0) < 0.45) { V.rate = Math.min(1, V.rate * 1.12); E.good = 0; }
+  // 少掉的格號用現在這格補上：輸出一定是固定格數的影片，播放器不會遇到空洞
+  // （影片剛開始播時瀏覽器回報的時間會先跳一小段，最多補 1、2 格，肉眼看不出來）
+  for (let i = E.last + 1; i <= idx; i++) {
+    const key = i - E.lastKey >= E.fps * 2;
+    if (key) E.lastKey = i;
+    const frame = new VideoFrame(VC, { timestamp: Math.round(i * 1e6 / E.fps), duration: Math.round(1e6 / E.fps) });
+    try { E.ve.encode(frame, { keyFrame: key }); } catch (e) { E.error = e; }
+    frame.close();
+  }
+  E.dups = (E.dups || 0) + Math.max(0, idx - E.last - 1);
+  E.last = idx;
+}
+// 開始匯出前，先把很吃效能的效果（人像去背、綠幕）各跑一次，第一次啟動的等待不會算進影片裡
+async function warmEffects() {
+  const els = [];
+  for (const c of V.clips) if (c.bgx) els.push([c.el, c.kind === 'video' ? c.in + 0.05 : null, 'p']);
+  for (const o of V.overlays) if (o.key !== 'none') els.push([o.el, o.kind === 'video' ? o.in + 0.05 : null, o.key === 'green' ? 'g' : 'p']);
+  if (!els.length) return false;
+  if (els.some(e => e[2] === 'p')) { loadSeg(); for (let i = 0; i < 100 && !SEG.seg && !SEG.failed; i++) await new Promise(r => setTimeout(r, 100)); }
+  for (const [el, t, kind] of els) {
+    if (t != null) { await Promise.race([waitSeek(el, t), new Promise(r => setTimeout(r, 1500))]); }
+    try { if (kind === 'p') { personMask(el); personMask(el); } else keyGreen(el, 320, 180); } catch (e) { /* 略過 */ }
+  }
+  return true;
 }
 function endExportUi() {
   $('#exportOverlay').hidden = true;
@@ -1172,9 +1251,27 @@ async function exportVideo() {
   $('#exportBar').style.width = '0%';
   $('#exportOverlay').hidden = false;
   seek(0);
-  const E = await makeMp4Encoder(VC.width, VC.height, fps, videoBitrate());
+  // 先把所有聲音離線混好：畫面就能照電腦的速度一格一格慢慢算，不會因為忙不過來而卡頓
+  let mix = null;
+  if (window.VideoEncoder && window.AudioEncoder && !mixdownTooBig()) {
+    $('#exportTitle').textContent = '正在準備聲音…';
+    try { mix = await mixdown(p => { $('#exportBar').style.width = Math.round(p * 100) + '%'; }); } catch (e) { mix = null; }
+    $('#exportTitle').textContent = '正在匯出影片';
+    $('#exportBar').style.width = '0%';
+    if (!V.exporting) return;
+  }
+  const E = await makeMp4Encoder(VC.width, VC.height, fps, videoBitrate(), false, !!mix);
   if (!V.exporting) { if (E) closeEncoder(E); return; }   // 準備期間被取消了
   if (!E) { exportWithRecorder(fps); return; }
+  if (E.offline) {
+    E.good = 0; E.gaps = 0;
+    const heavy = await warmEffects();
+    V.rate = heavy ? 0.5 : 1;
+    if (V.audio) V.audio.master.gain.value = 0;   // 放慢播的聲音不要從喇叭出來
+    try { encodeMix(E, mix); } catch (e) { E.error = e; }
+    seek(0);
+    if (!V.exporting) { closeEncoder(E); return; }
+  }
   V.enc = E;
   // 等第一格畫面就緒再開始
   setTimeout(() => {

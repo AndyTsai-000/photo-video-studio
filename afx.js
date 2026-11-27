@@ -294,3 +294,62 @@ async function setVoiceFx(v, kind) {
   if (was && V.playing) syncAudio(true);
   vPanel();
 }
+
+// ── 匯出用的離線混音：把所有聲音照時間軸先混好，畫面就可以放慢慢算，不會因為電腦忙而卡頓 ──
+const MIXC = new Map();
+function decodeUrl(url) {
+  if (!MIXC.has(url)) {
+    MIXC.set(url, (async () => {
+      const ab = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await fetch(url)).arrayBuffer());
+      return [ab.getChannelData(0).slice(), (ab.numberOfChannels > 1 ? ab.getChannelData(1) : ab.getChannelData(0)).slice()];
+    })().catch(() => null));
+  }
+  return MIXC.get(url);
+}
+async function clipChs(c) {
+  if (c.alt) return decodeUrl(c.alt.src);
+  let ent = AFX.cache.get(c.el);
+  if (ent && ent.src) return ent.src;
+  if (!c.file) return decodeUrl(c.el.src);
+  try {
+    const src = await decodeStereo(c.file, 48000);
+    if (!ent) { ent = {}; AFX.cache.set(c.el, ent); }
+    ent.src = src;
+    return src;
+  } catch (e) { return null; }   // 影片沒有聲音軌
+}
+// 要解碼的檔案太大（手機記憶體不夠）就不做，退回即時錄聲音的舊做法
+function mixdownTooBig() {
+  let bytes = 0;
+  for (const c of V.clips) if (c.kind === 'video' && c.file) bytes += c.file.size;
+  return bytes > (isTouchDevice() ? 350e6 : 1.5e9);
+}
+async function mixdown(onProg) {
+  const sr = 48000, total = totalDur(), N = Math.ceil(total * sr) + 1, out = [new Float32Array(N), new Float32Array(N)];
+  // 把來源 s0～s1 秒放到時間軸 at 秒；變速的片段先改長度再把音高調回來（跟播放時一樣不會變聲）
+  const put = (chs, s0, s1, at, speed, gain, fade) => {
+    if (!chs || gain <= 0) return;
+    const a = Math.max(0, Math.floor(s0 * sr)), b = Math.min(chs[0].length, Math.floor(s1 * sr));
+    if (b - a < 16) return;
+    const o = Math.round(at * sr);
+    for (let k = 0; k < 2; k++) {
+      let seg = chs[k].subarray(a, b);
+      if (Math.abs(speed - 1) > 0.01) seg = pitchShift(resampleLin(seg, sr * speed, sr), 1 / speed);
+      const dst = out[k];
+      for (let i = Math.max(0, -o); i < seg.length && o + i < N; i++) dst[o + i] += seg[i] * (fade ? gain * fade(o + i) : gain);
+    }
+  };
+  const jobs = [];
+  let cs = 0;
+  for (const c of V.clips) {
+    const d = clipDur(c), at = cs;
+    if (c.kind === 'video' && c.vol > 0) jobs.push(async () => put(await clipChs(c), c.in, c.out, at, c.speed, c.vol));
+    cs += d;
+  }
+  for (const v of V.voices) jobs.push(async () => put(await decodeUrl(v.el.src), 0, v.dur, v.start, 1, v.vol));
+  for (const o of V.overlays) if (o.kind === 'video' && o.vol > 0) jobs.push(async () => put(await decodeUrl(o.el.src), o.in, o.out, o.start, 1, o.vol));
+  const m = V.music;
+  if (m) jobs.push(async () => put(await decodeUrl(m.el.src), m.offset, m.offset + total, 0, 1, m.vol, m.fadeOut ? i => clamp((total - i / sr) / 2, 0, 1) : null));
+  for (let i = 0; i < jobs.length; i++) { if (onProg) onProg(i / jobs.length); await jobs[i](); }
+  return out;
+}
