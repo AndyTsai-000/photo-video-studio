@@ -808,7 +808,7 @@ function vPanel() {
     }
   }));
   el.append(h('h3', { text: '加入聲音' }));
-  const sound = h('div', { class: 'btn-row' });
+  const sound = h('div', { class: 'btn-row two' });
   el.append(sound);
   sound.append(h('button', {
     class: 'btn', text: V.music ? '換配樂' : '配樂', title: V.music ? '換一首配樂' : MS.lib.length ? '加入配樂：直接套用上次用的那一首' : '加入配樂：搜尋、貼網址或選檔',
@@ -820,6 +820,7 @@ function vPanel() {
   }));
   sound.append(h('button', { class: 'btn', text: '錄音', title: '用麥克風錄音，或選一個錄音檔', onclick: openRecordDialog }));
   sound.append(h('button', { class: 'btn', text: '虛擬人聲', title: '打字變語音', onclick: openTtsDialog }));
+  sound.append(h('button', { class: 'btn', text: '口播', title: '自動寫口播腳本，用虛擬人聲念或自己對著提詞器錄', onclick: openNarrateDialog }));
   if (V.voices.length) {
     el = group(root, 'proj.voices', '錄音與人聲（' + V.voices.length + ' 段）', true);
     el.append(h('div', { class: 'chips' }, V.voices.map(v => h('button', {

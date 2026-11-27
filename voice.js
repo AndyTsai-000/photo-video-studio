@@ -16,6 +16,7 @@ async function addVoice(blob, name, kind, start, text) {
 function closeVoiceDialog() { $('#dlg').hidden = true; voiceDialogClosed(); }
 // 視窗被關掉（包含點背景、按 Esc）：錄到一半的話直接放棄
 function voiceDialogClosed() {
+  if (typeof SC !== 'undefined' && SC.busy) scStop();
   if (!VO.rec) return;
   VO.rec.discard = true;
   VO.rec.stop();
@@ -33,6 +34,7 @@ function renderRecordDialog() {
   card.style.maxWidth = '';
   card.replaceChildren();
   card.append(h('h2', { text: '加入錄音' }));
+  if (VO.rec && VO.tele) { card.style.maxWidth = '620px'; card.firstChild.textContent = '口播錄音'; renderTeleprompter(card); return; }
   if (VO.rec) {
     card.append(h('p', { class: 'rec-time', id: 'recTime', text: '錄音中　0:00.0' }));
     card.append(h('button', { class: 'btn primary wide big', text: '停止並加入影片', onclick: () => VO.rec.stop() }));
@@ -55,10 +57,10 @@ function renderRecordDialog() {
 }
 async function startVoiceRecording() {
   if (VO.rec) return;
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast('這個瀏覽器不能錄音，請改用「選已經錄好的聲音檔」'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { VO.tele = null; VO.onRecorded = null; toast('這個瀏覽器不能錄音，請改用「選已經錄好的聲音檔」'); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch (e) { toast('沒有取得麥克風的使用權限。請在瀏覽器網址列旁允許麥克風，或改選錄好的聲音檔。在 Claude 頁面裡不能錄音。', 7000); return; }
+  catch (e) { VO.tele = null; VO.onRecorded = null; toast('沒有取得麥克風的使用權限。請在瀏覽器網址列旁允許麥克風，或改選錄好的聲音檔。在 Claude 頁面裡不能錄音。', 7000); return; }
   const chunks = [], rec = new MediaRecorder(stream);
   rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   rec.onstop = async () => {
@@ -66,21 +68,22 @@ async function startVoiceRecording() {
     clearInterval(VO.timer);
     pause();
     if (V.audio) V.audio.master.gain.value = VO.masterWas;
-    const discard = rec.discard, start = VO.startAt;
-    VO.rec = null;
+    const discard = rec.discard, start = VO.startAt, hook = VO.onRecorded;
+    VO.rec = null; VO.tele = null; VO.onRecorded = null;
     if (discard) { seek(start); return; }
     try {
       const n = V.voices.filter(v => v.kind === 'rec').length + 1;
-      await addVoice(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), '錄音 ' + n, 'rec', start);
+      const v = await addVoice(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), '錄音 ' + n, 'rec', start);
+      if (hook) hook(v);
       $('#dlg').hidden = true;
       seek(start);
-      toast('已加入錄音，按播放聽聽看');
+      toast(hook ? '已加入口播錄音，按播放聽聽看' : '已加入錄音，按播放聽聽看');
     } catch (e) { renderRecordDialog(); toast('錄音沒有成功，請再試一次'); }
   };
   VO.rec = rec; VO.startAt = V.t; VO.t0 = performance.now();
   rec.start();
   renderRecordDialog();
-  VO.timer = setInterval(() => { const el = $('#recTime'); if (el) el.textContent = '錄音中　' + fmtTime((performance.now() - VO.t0) / 1000); }, 100);
+  VO.timer = setInterval(() => { const el = $('#recTime'); if (el) el.textContent = '錄音中　' + fmtTime((performance.now() - VO.t0) / 1000); if (VO.tele) scTeleTick(); }, 100);
   if (VO.sync) {
     // 邊播邊錄：影片的聲音先關掉，免得從喇叭出來又被麥克風錄進去
     ensureAudio();

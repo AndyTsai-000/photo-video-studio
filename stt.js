@@ -158,7 +158,7 @@ async function applyCaptions(clip, chunks) {
   const group = V.clips.filter(c => c.el === clip.el);
   if (!group.length) return 0;
   const ids = new Set(group.map(c => c.id));
-  V.texts = V.texts.filter(t => !(t.auto && ids.has(t.clip)));
+  V.texts = V.texts.filter(t => !(t.auto && !t.vo && ids.has(t.clip)));
   let n = 0;
   for (const ch of chunks) {
     for (const line of splitCaption(ch)) {
