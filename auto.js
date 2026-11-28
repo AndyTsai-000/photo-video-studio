@@ -273,6 +273,7 @@ function autoPanel() {
 
   c = card('4　配樂與聲音', AU.music ? '配樂：' + ((AU.musicMeta && AU.musicMeta.title) || AU.music.name) : '不加也可以。加了配樂會自動在結尾淡出。');
   c.append(h('div', { class: 'chips' },
+    h('button', { class: 'btn', text: 'AI 作曲', title: '自動寫一首原創配樂', onclick: () => openSongFrom('auto') }),
     h('button', { class: 'btn', text: '搜尋免費音樂或貼網址', onclick: () => openMusicDialog((file, meta) => { AU.music = file; AU.musicMeta = meta; autoPanel(); }) }),
     h('button', { class: 'btn', text: '從電腦選音樂', onclick: async () => { const [f] = await pickFiles($('#fileAudio')); if (f) { AU.music = f; AU.musicMeta = null; autoPanel(); } } }),
     AU.music ? h('button', { class: 'btn danger', text: '不要配樂', onclick: () => { AU.music = null; AU.musicMeta = null; autoPanel(); } }) : null));

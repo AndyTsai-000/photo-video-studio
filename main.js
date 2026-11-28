@@ -1,7 +1,7 @@
 // 模式切換、上方工具列、匯出設定
 let MODE = 'home';
 const OPEN_LABEL = { photo: '開啟圖片', collage: '加入素材', video: '加入素材' };
-const MODES = ['home', 'auto', 'avatar', 'photo', 'collage', 'video'];
+const MODES = ['home', 'auto', 'avatar', 'music', 'photo', 'collage', 'video'];
 
 // 匯出設定會記在瀏覽器裡，下次打開沿用
 const EXP = {
@@ -26,11 +26,13 @@ function setMode(mode) {
   hideDoneBar();
   if (MODE === 'video' && mode !== 'video') pause();
   if (MODE === 'avatar' && mode !== 'avatar') { avatarStop(); if (AV.rec) AV.rec.stop(); }
+  if (MODE === 'music' && mode !== 'music') stopSong();
   MODE = mode;
   $('#app').dataset.mode = mode;
   for (const id of MODES) $('#' + id).hidden = id !== mode;
-  $('#barActions').hidden = mode === 'home' || mode === 'auto' || mode === 'avatar';
+  $('#barActions').hidden = mode === 'home' || mode === 'auto' || mode === 'avatar' || mode === 'music';
   if (mode === 'auto') autoPanel();
+  if (mode === 'music') songPanel();
   if (mode === 'avatar') { syncAvatarEmpty(); avatarPanel(); }
   $$('.modes button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
   $('#undoBtn').hidden = $('#redoBtn').hidden = mode === 'collage';
@@ -41,6 +43,7 @@ function setMode(mode) {
 }
 function refit() {
   if (MODE === 'home' || MODE === 'auto') return;
+  if (MODE === 'music') { SONG.list.forEach(songDrawWave); return; }
   if (MODE === 'avatar') { avatarRefresh(); return; }
   if (MODE === 'photo') { fit(PV, P.zoom); syncCropBox(); }
   else if (MODE === 'collage') drawCollage();
@@ -60,6 +63,7 @@ function setPanelOff(mode, off) {
 }
 async function openForMode(files) {
   if (MODE === 'auto') { if (files) addAutoFiles(files); return; }
+  if (MODE === 'music') return;
   if (MODE === 'avatar') { const f = (files || []).find(x => x.type.startsWith('image/')); if (f) setAvatarPhoto(f); return; }
   if (MODE === 'home') {
     // 在首頁拖進檔案：依檔案種類決定要進哪個模式
@@ -260,6 +264,20 @@ function drawHomePreviews() {
   [22, 46, 70, 38, 58, 26, 44].forEach((hgt, i) => { const x = 285 + i * 24; ax.globalAlpha = 0.9 - i * 0.07; ax.beginPath(); ax.moveTo(x, 150 - hgt / 2); ax.lineTo(x, 150 + hgt / 2); ax.stroke(); });
   ax.globalAlpha = 1;
   cover('#homeAvatar', av);
+  // AI 作曲的示意圖：唱片＋音波
+  const mu = mk(480, 300), mx = mu.getContext('2d'), mg = mx.createLinearGradient(0, 0, 480, 300);
+  mg.addColorStop(0, '#3b1d5e'); mg.addColorStop(1, '#ff6f91');
+  mx.fillStyle = mg; mx.fillRect(0, 0, 480, 300);
+  mx.fillStyle = '#141018'; mx.beginPath(); mx.arc(150, 150, 98, 0, Math.PI * 2); mx.fill();
+  mx.strokeStyle = 'rgba(255,255,255,.12)'; mx.lineWidth = 2;
+  for (const r of [86, 72, 58]) { mx.beginPath(); mx.arc(150, 150, r, 0, Math.PI * 2); mx.stroke(); }
+  mx.fillStyle = '#ffae7c'; mx.beginPath(); mx.arc(150, 150, 30, 0, Math.PI * 2); mx.fill();
+  mx.fillStyle = '#141018'; mx.beginPath(); mx.arc(150, 150, 5, 0, Math.PI * 2); mx.fill();
+  mx.strokeStyle = '#ffffff'; mx.lineCap = 'round'; mx.lineWidth = 8;
+  [30, 62, 90, 54, 76, 40, 66, 28].forEach((hgt, i) => { const x = 282 + i * 22; mx.globalAlpha = 0.95 - i * 0.06; mx.beginPath(); mx.moveTo(x, 150 - hgt / 2); mx.lineTo(x, 150 + hgt / 2); mx.stroke(); });
+  mx.globalAlpha = 1;
+  mx.fillStyle = '#fff'; mx.font = 'bold 44px serif'; mx.fillText('♪', 380, 82); mx.font = 'bold 30px serif'; mx.fillText('♫', 300, 250);
+  cover('#homeMusic', mu);
 }
 $('#openBtn').addEventListener('click', () => openForMode());
 $('#exportBtn').addEventListener('click', openExportDialog);
@@ -281,14 +299,14 @@ window.addEventListener('drop', e => {
 });
 window.addEventListener('paste', e => {
   const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/'));
-  if (files.length && MODE !== 'video' && MODE !== 'auto' && MODE !== 'avatar') { e.preventDefault(); openForMode(files); }
+  if (files.length && MODE !== 'video' && MODE !== 'auto' && MODE !== 'avatar' && MODE !== 'music') { e.preventDefault(); openForMode(files); }
 });
 
 window.addEventListener('keydown', e => {
   const tag = e.target.tagName;
   const typing = tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && e.target.type !== 'range');
   if (e.key === 'Escape') closeExportDialog();
-  if (typing || V.exporting || !$('#dlg').hidden || MODE === 'home' || MODE === 'auto' || MODE === 'avatar') return;
+  if (typing || V.exporting || !$('#dlg').hidden || MODE === 'home' || MODE === 'auto' || MODE === 'avatar' || MODE === 'music') return;
   const key = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, video = MODE === 'video';
   if (MODE !== 'collage' && cmd && key === 'z') { e.preventDefault(); e.shiftKey ? (video ? vRedo() : redo()) : (video ? vUndo() : undo()); }
   else if (MODE !== 'collage' && cmd && key === 'y') { e.preventDefault(); video ? vRedo() : redo(); }

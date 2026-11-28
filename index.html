@@ -14,6 +14,7 @@
       <button role="tab" data-mode="video" aria-selected="false">手動剪輯</button>
       <button role="tab" data-mode="auto" aria-selected="false">智能剪輯</button>
       <button role="tab" data-mode="avatar" aria-selected="false">虛擬人</button>
+      <button role="tab" data-mode="music" aria-selected="false">作曲</button>
     </nav>
     <div class="bar-actions" id="barActions" hidden>
       <button id="undoBtn" class="btn ghost icon" title="復原（Ctrl+Z）" aria-label="復原"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
@@ -33,7 +34,7 @@
     <div class="home-inner">
       <div class="home-hero">
         <h1>今天想做什麼？</h1>
-        <p class="home-lead">修圖、拼圖、剪輯影片都在這裡完成。檔案只在你的裝置上處理，不會上傳。</p>
+        <p class="home-lead">修圖、拼圖、剪輯影片、作曲都在這裡完成。檔案只在你的裝置上處理，不會上傳。</p>
         <div class="home-badges"><span>免費</span><span>不用註冊</span><span>檔案不上傳</span><span>最高 4K</span></div>
       </div>
       <button class="home-cmd" id="homeCmd" type="button">
@@ -54,6 +55,11 @@
           <canvas id="homeAvatar" width="480" height="300"></canvas>
           <strong>虛擬人</strong>
           <span>放一張人像照片，輸入想說的話或放一段錄音，照片裡的人就會對著嘴型開口說話，做成影片。</span>
+        </button>
+        <button class="home-card home-feature home-music" data-go="music">
+          <canvas id="homeMusic" width="480" height="300"></canvas>
+          <strong>AI 作曲</strong>
+          <span>說說想要的感覺，或挑風格和情緒，一次寫出兩首原創配樂，沒有版權問題，可以直接放進影片。</span>
         </button>
       </div>
       <h2 class="home-sub">三大工具</h2>
@@ -82,6 +88,10 @@
 
   <section class="mode" id="auto" hidden>
     <div class="home-inner auto-inner" id="autoInner"></div>
+  </section>
+
+  <section class="mode" id="music" hidden>
+    <div class="home-inner auto-inner song-inner" id="musicInner"></div>
   </section>
 
   <section class="mode" id="avatar" hidden>
@@ -227,14 +237,14 @@
   }
   // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
   (function () {
-    var VERSION = '62', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
+    var VERSION = '63', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
     window.APP_VERSION = VERSION;
     if (bust) {
       var css = document.createElement('link');
       css.rel = 'stylesheet'; css.href = 'app.css' + bust;
       document.head.appendChild(css);
     }
-    ['core', 'ai', 'photo', 'collage', 'video', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'ui', 'main'].forEach(function (name) {
+    ['core', 'ai', 'photo', 'collage', 'video', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'ui', 'main'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = name + '.js' + bust; s.async = false;
       document.body.appendChild(s);

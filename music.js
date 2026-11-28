@@ -147,6 +147,8 @@ function renderMusicDialog() {
   card.style.maxWidth = '580px';
   card.replaceChildren();
   card.append(h('h2', { text: '加入配樂' }));
+  card.append(h('button', { class: 'song-entry', onclick: () => openSongFrom(musicCb ? 'auto' : 'video') },
+    h('strong', { text: 'AI 作曲：做一首專屬配樂' }), h('span', { text: '說說想要的感覺，自動寫出原創曲，長度可以跟影片一樣，沒有版權問題。' })));
 
   if (MS.lib.length) {
     card.append(h('h3', { text: '用過的音樂（點「使用」直接套用，不用再下載）' }));
