@@ -74,7 +74,7 @@ const P = {
   brushMode: 'doodle', brushColor: '#ff5d8f', brushSize: { doodle: 30, mosaic: 40, erase: 40, liquify: 45, retouch: 35, mask: 30, mark: 35 },
   cut: null, cutModel: 'Xenova/modnet', maskBrush: '', mark: null, wmMode: 'rect',
   hsl: {}, hslBand: 'red', fx: { type: 'none', amt: 60 }, zoom: 1,
-  liqOn: false, liqStrength: 50, compare: false, autoObj: true, markPts: null,
+  liqOn: false, liqStrength: 50, compare: false, autoObj: false, markPts: null, markAll: [], markUser: null,
   shape: { eye: 0, slim: 0, nose: 0, smile: 0, chin: 0 }, makeup: { lip: 0, lipColor: '#c46a6a', blush: 0, blushColor: '#f29b9b', shadow: 0, shadowColor: '#9c6b5a', preset: 'none' },
   sky: null, tints: [], tintSel: -1, tintPart: '', tintColor: '#6b3e26', idSpec: 'tw2', idBg: '#ffffff', idSrc: null, body: null, restore: null
 };
@@ -881,7 +881,7 @@ function startStroke(br, p) {
   if (br === 'retouch') { retouchStart(p); return; }
   if (br === 'mark') {
     // 標記不算一步編輯，不進復原紀錄
-    if (!P.mark || P.mark.width !== P.base.width || P.mark.height !== P.base.height) P.mark = mk(P.base.width, P.base.height);
+    if (!P.mark || P.mark.width !== P.base.width || P.mark.height !== P.base.height) { P.mark = mk(P.base.width, P.base.height); P.markAll = []; P.markUser = null; }
     P.markPts = [p];
     stroke(br, p, p);
     return;
@@ -903,7 +903,7 @@ function startStroke(br, p) {
 function stroke(br, a, b) {
   if (br === 'retouch') { retouchDab(a, b); return; }
   const d = brushPx(br);
-  if (br === 'mark' && P.markPts) P.markPts.push(b);
+  if (br === 'mark' && P.markPts) { P.markPts.push(b); P.markAll.push(b); }
   if (br === 'mark' || br === 'maskAdd' || br === 'maskErase') {
     const x = (br === 'mark' ? P.mark : P.cut.mask).getContext('2d');
     x.save();
@@ -1118,6 +1118,7 @@ const endDrag = () => {
   drag = null; retouchEnd();
   if (moved) showTool('cutout');
   if (marked && P.autoObj && P.markPts) { const pts = P.markPts; P.markPts = null; selectWholeObject(pts); }
+  else if (marked && P.tool === 'remove') showTool('remove');   // 出現「幫我選完整的物件」按鈕
 };
 // 清除：塗到哪個人、動物、物品，就自動把整個範圍標成紅色
 let autoObjTold = false;
@@ -1127,9 +1128,11 @@ async function selectWholeObject(pts) {
     const sel = await aiSegment(base, pick);
     if (P.base !== base || !P.mark) return;
     if (!sel) { toast('找不到完整的物件，只會清除塗到的地方'); return; }
+    P.markUser = cloneCanvas(P.mark);
     P.mark.getContext('2d').drawImage(sel, 0, 0);
     requestRender();
-    if (!autoObjTold) { autoObjTold = true; toast('已自動選取整個物件（紅色範圍）。確認後按「清除塗紅的地方」；選錯了可以按「重新塗」。', 6000); }
+    if (P.tool === 'remove') showTool('remove');
+    toast('已選好整個物件（紅色範圍）。範圍不對的話按「改回我塗的範圍」。', 6000);
   } catch (e) {
     if (e.message === 'cancelled') return;
     toast(e.message === 'busy' ? '還在找上一個物件，請稍等一下再塗' : '自動選取無法使用，只會清除塗到的地方', 4500);
@@ -1390,13 +1393,13 @@ const PANELS = {
   remove(el) {
     el.append(h('h2', { text: '清除' }));
     toolSwitch(el, [['remove', '路人、雜物'], ['wm', '浮水印、文字']]);
-    el.append(h('p', { text: P.autoObj ? '在不要的人、動物或物品上塗一下，會自動把整個範圍標成紅色，再按下面的按鈕就會清掉並補上背景。影子沒被選到的話，再塗一下影子。'
-      : '把不要的路人、雜物、電線塗成紅色，再按下面的按鈕，會自動補上背景。塗的時候把整個東西連同影子都蓋住，效果最好。' }));
-    el.append(h('button', { class: 'btn wide', 'aria-pressed': String(P.autoObj), text: '自動選取整個物件：' + (P.autoObj ? '開' : '關'), onclick: () => { P.autoObj = !P.autoObj; showTool('remove'); } }));
+    el.append(h('p', { text: '把不要的路人、雜物、電線塗成紅色，按「清除塗紅的地方」就會清掉並補上背景。只會清你塗到的範圍，塗的時候把整個東西連同影子蓋住效果最好。' }));
     slider(el, { label: '筆刷大小', min: 1, max: 100, value: P.brushSize.mark, onInput: v => { P.brushSize.mark = v; } });
     el.append(h('button', { class: 'btn primary wide', text: '清除塗紅的地方', onclick: runRemove }));
-    el.append(h('button', { class: 'btn wide', text: '重新塗（清掉紅色標記）', onclick: () => { P.mark = null; requestRender(); } }));
-    el.append(h('p', { text: '第一次使用要下載約 80MB 的 AI 模型；每次清除大約需要半分鐘。一次清一樣東西，結果會比一次清很多樣好。電線、文字這類細長的東西，可以把「自動選取」關掉自己塗。' }));
+    if (P.mark && P.markUser) el.append(h('button', { class: 'btn wide', text: '改回我塗的範圍', onclick: () => { P.mark = P.markUser; P.markUser = null; requestRender(); showTool('remove'); } }));
+    else if (P.mark && P.markAll.length) el.append(h('button', { class: 'btn wide', text: '幫我選完整的物件（AI）', title: '只塗了一部分時，讓 AI 把整個人或物品選起來', onclick: () => selectWholeObject(P.markAll) }));
+    el.append(h('button', { class: 'btn wide', text: '重新塗（清掉紅色標記）', onclick: () => { P.mark = null; P.markUser = null; P.markAll = []; requestRender(); showTool('remove'); } }));
+    el.append(h('p', { text: '只塗了一部分（例如人的身體）時，可以按「幫我選完整的物件」讓 AI 把整個範圍選起來。第一次使用要下載約 80MB 的 AI 模型；每次清除大約需要半分鐘。' }));
   },
   crop(el) {
     const root = el;

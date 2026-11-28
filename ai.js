@@ -51,7 +51,7 @@ const post = (m, t) => self.postMessage(m, t || []);
 // 下載大檔並回報進度；存進瀏覽器快取，下次不用重抓
 async function fetchCached(url) {
   let cache = null;
-  try { cache = await caches.open('ai-models'); const hit = await cache.match(url); if (hit) return await hit.arrayBuffer(); } catch (e) { cache = null; }
+  try { cache = await caches.open('ai-models'); const hit = await cache.match(url); if (hit) return new Uint8Array(await hit.arrayBuffer()); } catch (e) { cache = null; }
   const res = await fetch(url);
   if (!res.ok) throw new Error('http ' + res.status);
   // 直接寫進一塊預先配好的記憶體，不要先存成很多小塊再合併（那樣會同時佔兩三倍的記憶體，手機會當掉）
@@ -154,7 +154,15 @@ self.onmessage = async e => {
       post({ type: 'done', mask, w, h: hh }, [mask.buffer]);
     }
   } catch (err) {
-    post({ type: 'error', message: String((err && err.message) || err) });
+    const msg = String((err && err.message) || err);
+    // 瀏覽器暫存裡的模型檔壞掉時，有時載入成功、執行才失敗：刪掉暫存重新下載，再試一次
+    if (!m.retried && /cannot run inference|invalid session|failed to run|protobuf/i.test(msg) && sessions.size) {
+      m.retried = true;
+      for (const [k, v] of sessions) { try { await v.s.release(); } catch (e) { /* 略過 */ } try { const cache = await caches.open('ai-models'); await cache.delete(k); } catch (e) { /* 沒有快取 */ } }
+      sessions.clear();
+      return self.onmessage({ data: m });
+    }
+    post({ type: 'error', message: msg });
   }
 };
 `;
@@ -479,8 +487,9 @@ async function inpaintOne(base, mark, note) {
   mx.drawImage(markPad, 0, 0, cw, ch, 0, 0, N, N);
   const mdata = mx.getImageData(0, 0, N, N).data, raw = new Uint8Array(N * N), tmp = new Uint8Array(N * N), hole = new Uint8Array(N * N);
   for (let i = 0; i < N * N; i++) raw[i] = mdata[i * 4 + 3] > 25 ? 1 : 0;
-  // 把遮罩往外擴一圈，邊緣殘影才清得乾淨
-  const R = 7;
+  // 把遮罩往外擴一點點，邊緣殘影才清得乾淨。擴多少照原圖的像素算，
+  // 不然塗一條長長的電線時，取樣範圍很大，外擴會變得比塗的寬很多
+  const R = Math.round(clamp(clamp(Math.min(W, H) * 0.006, 3, 12) * N / Math.max(cw, ch), 1, 7));
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     let v = 0;
     for (let k = Math.max(0, x - R); k <= Math.min(N - 1, x + R) && !v; k++) v = raw[y * N + k];
@@ -499,14 +508,103 @@ async function inpaintOne(base, mark, note) {
   const holeCv = mk(N, N), hd = new ImageData(N, N);
   for (let i = 0; i < N * N; i++) { hd.data[i * 4] = hd.data[i * 4 + 1] = hd.data[i * 4 + 2] = 255; hd.data[i * 4 + 3] = hole[i] ? 255 : 0; }
   holeCv.getContext('2d').putImageData(hd, 0, 0);
-  const soft = blurCanvas(holeCv, 2.5), sx = soft.getContext('2d');
+  const soft = blurCanvas(holeCv, Math.min(2.5, R * 0.6)), sx = soft.getContext('2d');
   sx.drawImage(holeCv, 0, 0);
   const patch = mk(cw, ch), pc = patch.getContext('2d');
   pc.imageSmoothingQuality = 'high';
-  pc.drawImage(filled, 0, 0, cw, ch);
+  let fine = null;
+  if (Math.max(cw, ch) / N >= 1.3) { aiStatus('正在還原細節…' + note, 1); await new Promise(r => setTimeout(r, 30)); }
+  try { fine = inpaintDetail(pad, filled, hole, N); } catch (e) { fine = null; }
+  aiStatus(null);
+  pc.drawImage(fine || filled, 0, 0, fine ? fine.width : N, fine ? fine.height : N, 0, 0, cw, ch);
   pc.globalCompositeOperation = 'destination-in';
   pc.drawImage(soft, 0, 0, cw, ch);
   const out = cloneCanvas(base);
   out.getContext('2d').drawImage(patch, cx, cy);
   return out;
+}
+// 補背景的細節還原：AI 是在縮小成 512 的圖上補的，範圍大時放大回來會糊成一片。
+// 做法：AI 結果當作大致的顏色和形狀；在半解析度上用 PatchMatch 幫洞裡每一點找照片其他地方最像的位置，
+// 再把那裡的細節（原圖減掉模糊後剩下的紋理）原封不動搬過來疊上去
+function inpaintDetail(pad, filled, hole, N) {
+  const cw = pad.width, ch = pad.height, f = Math.max(cw, ch) / N;
+  if (f < 1.3) return null;
+  const t0 = performance.now();
+  const ws = Math.min(1, (matchMedia('(pointer: coarse)').matches ? 1600 : 2400) / Math.max(cw, ch)), W = Math.max(16, Math.round(cw * ws)), H = Math.max(16, Math.round(ch * ws));
+  const grab = (src, sw, sh) => { const c = mk(W, H), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, sw, sh, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; };
+  const O = grab(pad, cw, ch);
+  const fs = mk(N, N); fs.getContext('2d').drawImage(filled, 0, 0);
+  const L = grab(blurCanvas(fs, 0.7), N, N);
+  const hc = mk(N, N), hd = new ImageData(N, N);
+  for (let i = 0; i < N * N; i++) hd.data[i * 4 + 3] = hole[i] ? 255 : 0;
+  hc.getContext('2d').putImageData(hd, 0, 0);
+  const HM = grab(hc, N, N), M = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) M[i] = HM[i * 4 + 3] > 60 ? 1 : 0;
+  // 細節 = 原圖 − 模糊到跟 AI 結果差不多清楚的原圖
+  const sig = Math.max(1, f * ws * 0.6);
+  const oc = mk(W, H); oc.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(O), W, H), 0, 0);
+  const B = blurCanvas(oc, sig).getContext('2d').getImageData(0, 0, W, H).data;
+  // 比對在半解析度、模糊過的圖上做：洞裡用 AI 結果，洞外用模糊的原圖
+  const q = 2, w = Math.ceil(W / q), h = Math.ceil(H / q), r = 3;
+  const G = new Float32Array(w * h * 3), H2 = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const X = Math.min(W - 1, x * q), Y = Math.min(H - 1, y * q), i = Y * W + X, j = y * w + x, src = M[i] ? L : B;
+    G[j * 3] = src[i * 4]; G[j * 3 + 1] = src[i * 4 + 1]; G[j * 3 + 2] = src[i * 4 + 2]; H2[j] = M[i];
+  }
+  const near = new Uint8Array(w * h), pad2 = r + 2;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (H2[y * w + x]) for (let dy = -pad2; dy <= pad2; dy++) for (let dx = -pad2; dx <= pad2; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < w && Y < h) near[Y * w + X] = 1; }
+  const ok = (x, y) => x >= r && y >= r && x < w - r && y < h - r && !near[y * w + x];
+  const tg = [];
+  for (let i = 0; i < w * h; i++) if (H2[i]) tg.push(i);
+  let srcN = 0; for (let y = r; y < h - r; y++) for (let x = r; x < w - r; x++) if (ok(x, y)) srcN++;
+  if (!tg.length || srcN < tg.length * 0.3 || srcN < 200) return null;
+  const dist = (tx, ty, sx, sy, best) => {
+    let d = 0;
+    for (let dy = -r; dy <= r; dy++) {
+      const Y = Math.min(h - 1, Math.max(0, ty + dy)), b0 = ((sy + dy) * w + sx) * 3;
+      for (let dx = -r; dx <= r; dx++) {
+        const a = (Y * w + Math.min(w - 1, Math.max(0, tx + dx))) * 3, b = b0 + dx * 3;
+        const e0 = G[a] - G[b], e1 = G[a + 1] - G[b + 1], e2 = G[a + 2] - G[b + 2];
+        d += e0 * e0 + e1 * e1 + e2 * e2;
+      }
+      if (d > best) return d;
+    }
+    return d;
+  };
+  let seed = 4242;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const SX = new Int32Array(w * h), SY = new Int32Array(w * h), D = new Float32Array(w * h);
+  for (const j of tg) {
+    const tx = j % w, ty = (j - tx) / w;
+    let s = null;
+    for (let k = 0; k < 300 && !s; k++) { const x = r + Math.floor(rnd() * (w - 2 * r)), y = r + Math.floor(rnd() * (h - 2 * r)); if (ok(x, y)) s = [x, y]; }
+    if (!s) return null;
+    SX[j] = s[0]; SY[j] = s[1]; D[j] = dist(tx, ty, s[0], s[1], Infinity);
+  }
+  const tryS = (j, tx, ty, sx, sy) => { if (!ok(sx, sy)) return; const d = dist(tx, ty, sx, sy, D[j]); if (d < D[j]) { D[j] = d; SX[j] = sx; SY[j] = sy; } };
+  for (let it = 0; it < 6; it++) {
+    const rev = it % 2 === 1, st = rev ? -1 : 1;
+    for (let k = rev ? tg.length - 1 : 0; k >= 0 && k < tg.length; k += st) {
+      const j = tg[k], tx = j % w, ty = (j - tx) / w, a = tx - st, b = ty - st;
+      if (a >= 0 && a < w && H2[ty * w + a]) tryS(j, tx, ty, SX[ty * w + a] + st, SY[ty * w + a]);
+      if (b >= 0 && b < h && H2[b * w + tx]) tryS(j, tx, ty, SX[b * w + tx], SY[b * w + tx] + st);
+      for (let rad = Math.max(w, h) >> 1; rad >= 1; rad >>= 1) tryS(j, tx, ty, SX[j] + Math.round((rnd() * 2 - 1) * rad), SY[j] + Math.round((rnd() * 2 - 1) * rad));
+    }
+  }
+  // 每一點照自己那一格找到的位置搬細節（同一格內的點一起搬，紋理是完整的一塊，不會被平均掉）
+  const out = new Uint8ClampedArray(L);
+  for (let Y = 0; Y < H; Y++) for (let X = 0; X < W; X++) {
+    const i = Y * W + X;
+    if (!M[i]) continue;
+    const cx = Math.min(w - 1, Math.round(X / q)), cy = Math.min(h - 1, Math.round(Y / q)), j = cy * w + cx;
+    if (!H2[j]) continue;
+    const sx = X + (SX[j] - cx) * q, sy = Y + (SY[j] - cy) * q;
+    if (sx < 0 || sy < 0 || sx >= W || sy >= H || M[sy * W + sx]) continue;
+    const p = (sy * W + sx) * 4, o = i * 4;
+    out[o] = L[o] + O[p] - B[p]; out[o + 1] = L[o + 1] + O[p + 1] - B[p + 1]; out[o + 2] = L[o + 2] + O[p + 2] - B[p + 2];
+  }
+  const res = mk(W, H);
+  res.getContext('2d').putImageData(new ImageData(out, W, H), 0, 0);
+  window.__dsec = ((performance.now() - t0) / 1000).toFixed(1);   // 測試用
+  return res;
 }
