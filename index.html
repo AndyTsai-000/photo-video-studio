@@ -14,7 +14,7 @@
       <button role="tab" data-mode="video" aria-selected="false">手動剪輯</button>
       <button role="tab" data-mode="auto" aria-selected="false">智能剪輯</button>
       <button role="tab" data-mode="avatar" aria-selected="false">虛擬人</button>
-      <button role="tab" data-mode="music" aria-selected="false">作曲</button>
+      <button role="tab" data-mode="music" aria-selected="false">AI MV</button>
     </nav>
     <div class="bar-actions" id="barActions" hidden>
       <button id="undoBtn" class="btn ghost icon" title="復原（Ctrl+Z）" aria-label="復原"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
@@ -58,8 +58,8 @@
         </button>
         <button class="home-card home-feature home-music" data-go="music">
           <canvas id="homeMusic" width="480" height="300"></canvas>
-          <strong>AI 作曲</strong>
-          <span>說說想要的感覺，或挑風格和情緒，一次寫出兩首原創配樂，沒有版權問題，可以直接放進影片。</span>
+          <strong>AI 生成 MV</strong>
+          <span>放進照片和影片，AI 看內容寫歌詞、作曲、虛擬歌手演唱，跟著節拍剪成 MV。也可以只做配樂。</span>
         </button>
       </div>
       <h2 class="home-sub">三大工具</h2>
@@ -237,14 +237,14 @@
   }
   // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
   (function () {
-    var VERSION = '63', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
+    var VERSION = '64', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
     window.APP_VERSION = VERSION;
     if (bust) {
       var css = document.createElement('link');
       css.rel = 'stylesheet'; css.href = 'app.css' + bust;
       document.head.appendChild(css);
     }
-    ['core', 'ai', 'photo', 'collage', 'video', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'ui', 'main'].forEach(function (name) {
+    ['core', 'ai', 'photo', 'collage', 'video', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'sing', 'mv', 'ui', 'main'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = name + '.js' + bust; s.async = false;
       document.body.appendChild(s);

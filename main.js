@@ -277,6 +277,8 @@ function drawHomePreviews() {
   [30, 62, 90, 54, 76, 40, 66, 28].forEach((hgt, i) => { const x = 282 + i * 22; mx.globalAlpha = 0.95 - i * 0.06; mx.beginPath(); mx.moveTo(x, 150 - hgt / 2); mx.lineTo(x, 150 + hgt / 2); mx.stroke(); });
   mx.globalAlpha = 1;
   mx.fillStyle = '#fff'; mx.font = 'bold 44px serif'; mx.fillText('♪', 380, 82); mx.font = 'bold 30px serif'; mx.fillText('♫', 300, 250);
+  mx.fillStyle = '#000'; mx.fillRect(0, 0, 480, 30); mx.fillRect(0, 270, 480, 30);   // 寬銀幕黑邊，看起來像 MV
+  mx.fillStyle = 'rgba(255,255,255,.9)'; mx.font = '600 15px sans-serif'; mx.fillText('MUSIC VIDEO', 20, 20);
   cover('#homeMusic', mu);
 }
 $('#openBtn').addEventListener('click', () => openForMode());

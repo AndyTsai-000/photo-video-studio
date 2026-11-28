@@ -4,7 +4,7 @@ const SONG_SR = 44100;
 const SONG = {
   desc: '', style: 'pop', mood: 'auto', len: '30', tempo: 'auto', lead: 'auto', end: 'end', title: '',
   drums: true, bass: true, melody: true, vocal: false,
-  list: [], busy: false, step: '', playing: null, back: null, engine: '', note: '', picked: ''
+  list: [], busy: false, step: '', playing: null, back: null, engine: '', note: '', picked: '', page: 'mv'
 };
 
 // ── 風格：速度範圍、音階、和弦進行、各聲部用的樂器與節奏 ──
@@ -272,6 +272,95 @@ const SONG_SAMPLES = (() => {
   return S;
 })();
 
+// ── 歌詞 → 旋律：一個字一個音，句尾拉長並留換氣，同樣字數的句子用同樣節奏（好記、好唱） ──
+// 會唱的字：中文字（標點、空白、英文字母都不唱）
+function songSyl(text) { return [...String(text || '')].filter(ch => /[㐀-鿿豈-﫿]/.test(ch)); }
+// 把使用者或 AI 寫的歌詞整理成段落：[主歌] / [副歌] 標記，沒有標記就前半主歌、後半副歌
+function songParseLyrics(text) {
+  const out = [];
+  let cur = null;
+  for (const raw of String(text || '').split(/\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const tag = /^[\[【(（]?\s*(主歌|副歌|verse|chorus|間奏|橋段|bridge)\s*\d*\s*[\]】)）]?\s*[:：]?$/i.exec(line);
+    if (tag) { cur = { kind: /副歌|chorus/i.test(tag[1]) ? 'chorus' : 'verse', lines: [] }; out.push(cur); continue; }
+    // 太長的句子在逗號處拆開，每句最多 12 個字
+    const parts = line.split(/[，,、。！？!?；;]/).map(s => s.trim()).filter(s => songSyl(s).length);
+    let buf = '';
+    const push = s => { if (!cur) { cur = { kind: 'verse', lines: [] }; out.push(cur); } cur.lines.push(s); };
+    for (const s of parts) {
+      if (buf && songSyl(buf + s).length > 12) { push(buf); buf = s; } else buf = buf ? buf + '，' + s : s;
+    }
+    if (buf) {
+      const syl = songSyl(buf);
+      if (syl.length > 14) { let i = 0; while (i < syl.length) { push(syl.slice(i, i + 12).join('')); i += 12; } } else push(buf);
+    }
+  }
+  if (out.length === 1 && out[0].lines.length >= 4 && !/[\[【]/.test(text)) {
+    const ls = out[0].lines, half = Math.ceil(ls.length / 2);
+    return [{ kind: 'verse', lines: ls.slice(0, half) }, { kind: 'chorus', lines: ls.slice(half) }];
+  }
+  return out.filter(s => s.lines.length);
+}
+function songLyricMelody(rnd, sec, chords, ML, firstPrev, memo) {
+  const L = ML.length, chorus = sec.kind === 'chorus';
+  const center = Math.round(L * (chorus ? 0.85 : 0.45)), lo = center - 4, hi = center + 5;
+  const semOf = s => ML[((s % L) + L) % L] + 12 * Math.floor(s / L);
+  const isCT = (s, ch) => ch.some(x => (((x - semOf(s)) % 12) + 12) % 12 === 0);
+  const nearCT = (s, ch, bias) => {
+    let best = s, bc = 1e9;
+    for (let d = -4; d <= 4; d++) { const c = s + d; if (c < lo || c > hi || !isCT(c, ch)) continue; const cost = Math.abs(d) + Math.abs(c - bias) * 0.45 + rnd() * 0.6; if (cost < bc) { bc = cost; best = c; } }
+    return best;
+  };
+  const notes = [];
+  let cur = firstPrev != null ? clamp(firstPrev, lo, hi) : center, bar0 = 0;
+  sec.lines.forEach((line, li) => {
+    const n = line.n, S = line.bars * 16, key = n + ':' + line.bars;
+    // 節奏：同樣字數用同一個節奏
+    let rh = memo.rh[key];
+    if (!rh) {
+      const gap = 2;
+      let u = [4, 3, 2, 1].find(u2 => (n - 1) * u2 + 4 + gap <= S) || 1;
+      const start = (n - 1) * u + 6 + gap <= S && rnd() < 0.5 ? 2 : 0;
+      const d = new Array(Math.max(0, n - 1)).fill(u);
+      if (u >= 2 && u % 2 === 0) for (let j = 0; j + 1 < d.length; j += 2) if (rnd() < 0.35) { d[j] = u + u / 2; d[j + 1] = u / 2; }
+      const used = start + d.reduce((a, b) => a + b, 0), last = Math.max(2, Math.min(S - used - gap, 12));
+      rh = { start, d: d.concat([last]) };
+      memo.rh[key] = rh;
+    }
+    // 音高：同樣字數的句子沿用第一次的旋律輪廓（換和弦就整體平移），否則照弧形輪廓走
+    const steps = [], prevShape = memo.shape[key + (chorus ? 'c' : 'v')];
+    let pos = rh.start;
+    rh.d.forEach((len, j) => {
+      const b = bar0 + Math.floor(pos / 16), st = pos % 16, ch = chords[Math.min(b, chords.length - 1)];
+      const prog = pos / S, target = center + Math.round(Math.sin(prog * Math.PI) * 2.5 - 0.5) + (li % 2 ? 1 : 0);
+      const strong = st % 8 === 0 || len >= 6, lastOfLine = j === rh.d.length - 1;
+      let s;
+      if (prevShape && prevShape.length === rh.d.length) {
+        s = j === 0 ? nearCT(prevShape[0], ch, cur) : steps[0] + (prevShape[j] - prevShape[0]);
+        if (strong && !isCT(s, ch)) s = nearCT(s, ch, s);
+      } else if (lastOfLine) {
+        const endSec = li === sec.lines.length - 1;
+        const tonic = [0, L, 2 * L].filter(x => x >= lo - 2 && x <= hi + 2).sort((a, b2) => Math.abs(a - cur) - Math.abs(b2 - cur))[0];
+        s = endSec && isCT(tonic, ch) ? tonic : nearCT(cur + (li % 2 ? -1 : 1), ch, cur);
+      } else if (strong || j === 0) s = nearCT(cur + (target > cur ? 1 : target < cur ? -1 : 0), ch, target);
+      else {
+        let step = target > cur ? 1 : target < cur ? -1 : (rnd() < 0.5 ? 1 : -1);
+        const r = rnd();
+        if (r < 0.15) step *= 2; else if (r < 0.32) step = 0;
+        s = cur + step;
+      }
+      s = clamp(s, lo, hi);
+      steps.push(s);
+      notes.push({ bar: b, st, len, s, sem: semOf(s), line: li, ci: j });
+      cur = s; pos += len;
+    });
+    if (!prevShape) memo.shape[key + (chorus ? 'c' : 'v')] = steps;
+    bar0 += line.bars;
+  });
+  return { notes, last: cur };
+}
+
 // ── 曲式與編曲 ──
 function songSections(N) {
   const intro = N < 8 ? 1 : N < 20 ? 2 : 4, outro = N < 8 ? 1 : 2, body = N - intro - outro;
@@ -407,9 +496,24 @@ function songPlan(p) {
   const keys = [0, 2, 3, 5, 7, 8, 10, -1, -3];
   const key = 48 + songPick(rnd, keys);
   // 長度：完整結尾留 2 秒讓最後一個和弦響完；淡出就多寫一小節再淡掉
-  const L = Math.max(8, p.secs);
-  const N = Math.max(4, p.end === 'fade' ? Math.ceil(L / bar) + 1 : Math.floor((L - 1.6) / bar));
-  return { rnd, st, mood, scale, mscale, scaleName, bpm, beat, bar, key, N, L, prog: { verse: pv, chorus: pc, bridge: pb, intro: pv, outro: pv }, sections: songSections(N) };
+  let L = Math.max(8, p.secs), N, sections;
+  const lyr = (p.lyrics || []).map(x => ({ kind: x.kind === 'chorus' ? 'chorus' : 'verse', lines: (x.lines || []).map(t => ({ text: t, n: songSyl(t).length })).filter(l => l.n) })).filter(x => x.lines.length);
+  if (lyr.length) {
+    // 有歌詞：前奏 → 各段（每句 2 小節，字多的句子 4 小節）→（素材還很長就間奏後再唱一次副歌）→ 尾奏
+    sections = [{ kind: 'intro', bars: 2, energy: 1 }];
+    for (const x of lyr) { x.lines.forEach(l => { l.bars = l.n <= 9 ? 2 : 4; }); sections.push({ kind: x.kind, bars: x.lines.reduce((a, l) => a + l.bars, 0), energy: x.kind === 'chorus' ? 3 : 2, lines: x.lines }); }
+    const lastCh = lyr.filter(x => x.kind === 'chorus').pop();
+    const sum = () => sections.reduce((a, x) => a + x.bars, 0);
+    if (lastCh && p.secs && p.secs > (sum() + 4) * bar + 10) sections.push({ kind: 'bridge', bars: 2, energy: 1.5 }, { kind: 'chorus', bars: lastCh.lines.reduce((a, l) => a + l.bars, 0), energy: 3, lines: lastCh.lines });
+    sections.push({ kind: 'outro', bars: 2, energy: 1 });
+    N = sum();
+    L = N * bar + (p.end === 'fade' ? 0 : 2.6);
+    if (p.end === 'fade') { N += 1; }
+  } else {
+    N = Math.max(4, p.end === 'fade' ? Math.ceil(L / bar) + 1 : Math.floor((L - 1.6) / bar));
+    sections = songSections(N);
+  }
+  return { rnd, st, mood, scale, mscale, scaleName, bpm, beat, bar, key, N, L, prog: { verse: pv, chorus: pc, bridge: pb, intro: pv, outro: pv }, sections };
 }
 
 // 全部音符先記成清單，再一小節一小節分開合成（一次放太多聲音節點會非常慢），最後統一加殘響、延遲和壓縮
@@ -417,7 +521,8 @@ const SONG_INST_NAMES = new Set(Object.keys(SONG_SAMPLES).concat(['pad', 'string
 async function songRender(p, onStep) {
   const plan = songPlan(p), { rnd, st, beat, bar, key, scale } = plan;
   const total = plan.L, len = Math.ceil((total + 0.05) * SONG_SR);
-  const ev = [], ducks = [];
+  const ev = [], ducks = [], vocal = [], lyricMemo = { rh: {}, shape: {} }, secTimes = [];
+  const singing = !!(p.singer && p.singer !== 'none'), leadBackup = [];
   const I = new Proxy({}, { get: (_, name) => (SONG_INST_NAMES.has(name) ? (t, m, dur, v, bus) => { ev.push({ i: name, t, m, dur, v, bus }); } : undefined) });
   const B = { drums: 'drums', bass: 'bass', chords: 'chords', pad: 'pad', lead: 'lead', arp: 'arp', choir: 'choir' };
   const hit = (k, t, v) => { if (t >= 0 && t <= total) ev.push({ h: k, t: Math.max(0, t), v }); };
@@ -459,8 +564,12 @@ async function songRender(p, onStep) {
     const nextSec = secs[si + 1];
     // 旋律
     let mel = null;
-    const melOn = parts.melody && (sec.kind === 'verse' || sec.kind === 'chorus' || (sec.kind === 'bridge' && st.rhythm === 'slow'));
-    if (melOn) { mel = songMelody(rnd, sec, chords, plan.mscale, st.rhythm, melPrev); melPrev = mel.last; }
+    secTimes.push({ kind: sec.kind, t0: bi * bar, t1: (bi + sec.bars) * bar });
+    if (sec.lines) { mel = songLyricMelody(rnd, sec, chords, plan.mscale, melPrev, lyricMemo); melPrev = mel.last; }
+    else {
+      const melOn = parts.melody && (sec.kind === 'verse' || sec.kind === 'chorus' || (sec.kind === 'bridge' && st.rhythm === 'slow'));
+      if (melOn) { mel = songMelody(rnd, sec, chords, plan.mscale, st.rhythm, melPrev); melPrev = mel.last; }
+    }
     for (let b = 0; b < sec.bars; b++) {
       const gb = bi + b, ch = chords[b], root = key + ch[0];
       const v4 = songVoice(ch, key, 62, prevVoice, ch.length >= 4 ? 4 : 3);
@@ -573,6 +682,18 @@ async function songRender(p, onStep) {
       const lv = sec.kind === 'chorus' ? 1 : 0.85;
       for (const n of mel.notes) {
         const m = key + leadOct - 48 + n.sem;
+        if (sec.lines) {
+          const line = sec.lines[n.line];
+          vocal.push({ t: T(bi + n.bar, n.st), dur: D(n.len), sem: n.sem, ch: songSyl(line.text)[n.ci], line: line.text, li: si + ':' + n.line, ci: n.ci });
+          // 有人唱：樂器只在副歌輕輕跟著；沒人唱：樂器把旋律奏出來當導唱
+          if (singing) {
+            if (sec.kind === 'chorus' && st.lead2) note(st.lead2, bi + n.bar, n.st, n.len, m + 12, 0.22, B.arp);
+            const bb = bi + n.bar, lvv = lv * (n.st % 8 === 0 ? 1 : 0.82);
+            leadBackup.push(() => note(leadPlay, bb, n.st, n.len, m, lvv, B.lead));
+            continue;
+          }
+        }
+        if (!parts.melody && !sec.lines) continue;
         note(leadPlay, bi + n.bar, n.st, n.len, m, lv * (n.st % 8 === 0 ? 1 : 0.82), B.lead);
         if (sec.kind === 'chorus' && st.lead2) note(st.lead2, bi + n.bar, n.st, n.len, m + 12, 0.42, B.arp);
       }
@@ -591,6 +712,20 @@ async function songRender(p, onStep) {
     if (parts.melody) I[leadPlay](endT, key + leadOct - 48 + (leadOct >= 84 ? 0 : 12), ring * 0.8, 0.7, B.lead);
     if (parts.drums) { hit('kick', endT, 1); hit('crash', endT, 0.8); if (st.drum === 'epic') hit('taiko', endT, 1); }
   }
+  // 人聲音高：整首移到適合唱的音域（大約 G3～E5）
+  if (vocal.length) {
+    const ms = vocal.map(v => key + 12 + v.sem), lo = Math.min(...ms), hi = Math.max(...ms);
+    let sh = 0;
+    while (hi + sh > 77) sh -= 12;
+    while (lo + sh < 55 && hi + sh + 12 <= 79) sh += 12;
+    vocal.forEach((v, i) => { v.midi = ms[i] + sh; });
+  }
+  let voc = null;
+  if (vocal.length && singing && typeof p.sing === 'function') {
+    try { voc = await p.sing(vocal, total, onStep); } catch (e) { voc = null; p.singError = e; }
+  }
+  // 沒唱出來：改由樂器奏出旋律
+  if (singing && !voc) leadBackup.forEach(f => f());
   // ── 合成：每一小節一個離線音訊，輸出乾聲、殘響送出、延遲送出三組立體聲 ──
   ev.sort((a, b) => a.t - b.t);
   ducks.sort((a, b) => a - b);
@@ -678,16 +813,31 @@ async function songRender(p, onStep) {
   if (st.lp) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = st.lp; lp.Q.value = 0.5; tail.connect(lp); tail = lp; }
   tail.connect(comp); comp.connect(ctx.destination);
   src(outs[0], outs[1]).connect(pre);
+  let vocIn = null;
+  if (voc) {
+    // 人聲音量：比伴奏稍大聲
+    let a = 0, b = 0;
+    for (let i = 0; i < outs[0].length; i += 7) a += outs[0][i] * outs[0][i];
+    for (let i = 0; i < voc.length; i += 7) b += voc[i] * voc[i];
+    const ra = Math.sqrt(a / (outs[0].length / 7)), rb = Math.sqrt(b / (voc.length / 7)) || 1;
+    const vs2 = ctx.createBufferSource(), vg = ctx.createGain(), hpv = ctx.createBiquadFilter(), pk = ctx.createBiquadFilter();
+    vs2.buffer = mkBuf([voc]); vg.gain.value = clamp(1.25 * ra / rb, 0.05, 20);
+    hpv.type = 'highpass'; hpv.frequency.value = 110; pk.type = 'peaking'; pk.frequency.value = 3000; pk.Q.value = 0.8; pk.gain.value = 2.5;
+    vs2.connect(hpv); hpv.connect(pk); pk.connect(vg); vg.connect(pre); vs2.start(0);
+    vocIn = vg;
+  }
   const verb = ctx.createConvolver(), verbOut = ctx.createGain();
   { const rt = 1.2 + st.verb * 4, n = Math.ceil(rt * SONG_SR), L = new Float32Array(n), Rr = new Float32Array(n);
     [L, Rr].forEach(d => { let lp = 0; for (let i = 0; i < n; i++) { const t = i / SONG_SR; lp += (rnd() * 2 - 1 - lp) * (1 - 0.88 * Math.min(1, t / rt)); d[i] = t < 0.012 ? 0 : lp * Math.exp(-t * 6.9 / rt); } });
     verb.normalize = true; verb.buffer = mkBuf([L, Rr], 2); }
-  src(outs[2], outs[3]).connect(verb); verb.connect(verbOut); verbOut.gain.value = 0.9; verbOut.connect(pre);
+  src(outs[2], outs[3]).connect(verb); verb.connect(verbOut);
+  if (vocIn) { const vsnd = ctx.createGain(); vsnd.gain.value = 0.3 + st.verb * 0.4; vocIn.connect(vsnd); vsnd.connect(verb); } verbOut.gain.value = 0.9; verbOut.connect(pre);
   if (st.delay) {
     const dl = ctx.createDelay(2), dr = ctx.createDelay(2), fb = ctx.createGain(), lpd = ctx.createBiquadFilter(), pl = ctx.createStereoPanner(), prr = ctx.createStereoPanner(), dout = ctx.createGain(), din = ctx.createGain();
     dl.delayTime.value = beat * 0.75; dr.delayTime.value = beat * 0.75; fb.gain.value = 0.35; lpd.type = 'lowpass'; lpd.frequency.value = 3500;
     pl.pan.value = -0.7; prr.pan.value = 0.7; dout.gain.value = 0.28;
-    src(outs[4], outs[5]).connect(din); din.connect(lpd); lpd.connect(dl); dl.connect(pl); dl.connect(dr); dr.connect(prr); dr.connect(fb); fb.connect(lpd);
+    src(outs[4], outs[5]).connect(din);
+    if (vocIn) { const vd = ctx.createGain(); vd.gain.value = 0.35; vocIn.connect(vd); vd.connect(din); } din.connect(lpd); lpd.connect(dl); dl.connect(pl); dl.connect(dr); dr.connect(prr); dr.connect(fb); fb.connect(lpd);
     pl.connect(dout); prr.connect(dout); dout.connect(pre);
   }
   // 黑膠沙沙聲
@@ -715,7 +865,14 @@ async function songRender(p, onStep) {
     if (!Number.isFinite(Lc[i])) Lc[i] = 0;
     if (!Number.isFinite(Rc[i])) Rc[i] = 0;
   }
-  return { L: Lc, R: Rc, dur: n / SONG_SR, bpm: plan.bpm, key: plan.key, scale: plan.scaleName, sections: plan.sections.map(s => s.kind + s.bars) };
+  const lines = [];
+  for (const v of vocal) {
+    let ln = lines[lines.length - 1];
+    if (!ln || ln.id !== v.li) { ln = { id: v.li, text: v.line, chars: [] }; lines.push(ln); }
+    ln.chars.push({ t: v.t, d: v.dur });
+  }
+  lines.forEach(l => { l.t0 = l.chars[0].t; l.t1 = l.chars[l.chars.length - 1].t + l.chars[l.chars.length - 1].d; delete l.id; });
+  return { L: Lc, R: Rc, dur: n / SONG_SR, bpm: plan.bpm, beat: plan.beat, bar: plan.bar, key: plan.key, scale: plan.scaleName, sections: plan.sections.map(s => s.kind + s.bars), secTimes, lyrics: lines, vocal: vocal.length };
 }
 // 吉他和弦：低音在下，往上疊到 5～6 條弦
 function songGuitarVoice(ch, key, low) {
@@ -942,7 +1099,7 @@ function songAgain(s) {
 function openSongFrom(target) {
   $('#dlg').hidden = true;
   stopMusicPreview();
-  SONG.back = target;
+  SONG.back = target; SONG.page = 'music';
   if (target === 'video' && songVideoLen() >= 5) SONG.len = 'video';
   if (target === 'auto' && /^\d+$/.test(AU.length)) SONG.len = AU.length;
   setMode('music');
@@ -956,6 +1113,11 @@ function songPanel() {
   if (!el) return;
   const keepScroll = $('#music').scrollTop;
   el.replaceChildren();
+  // 上方切換：AI 生成 MV／只要音樂
+  el.append(h('div', { class: 'song-tabs', role: 'tablist' }, [['mv', 'AI 生成 MV'], ['music', '只要音樂']].map(([k, label]) => h('button', {
+    role: 'tab', 'aria-selected': String(SONG.page === k), text: label, onclick: () => { if (SONG.page !== k) { SONG.page = k; stopSong(); songPanel(); $('#music').scrollTop = 0; } }
+  }))));
+  if (SONG.page === 'mv' && typeof mvPanel === 'function') { mvPanel(el); $('#music').scrollTop = keepScroll; return; }
   const card = (title, hint, cls) => { const c = h('section', { class: 'auto-card' + (cls ? ' ' + cls : '') }, title ? h('h2', { text: title }) : null, hint ? h('p', { text: hint }) : null); el.append(c); return c; };
   el.append(h('div', { class: 'song-hero' },
     h('h1', { text: 'AI 作曲' }),

@@ -184,6 +184,7 @@ function drawFrame() {
     }
   }
   if (V.overlays.length) drawOverlays(vctx, W, H);
+  if (V.mv && typeof mvDraw === 'function') mvDraw(vctx, W, H);
   if (V.clean) return;   // 擷取畫面時不要文字和浮水印
   for (const tx of V.texts) {
     if (!c || tx.clip !== c.id) continue;
@@ -219,6 +220,7 @@ function drawFrame() {
     });
     vctx.restore();
   }
+  if (V.mv && typeof mvDrawText === 'function') mvDrawText(vctx, W, H);
   if (V.mark) {
     const m = V.mark, w = W * m.size / 100, hh = w * m.cv.height / m.cv.width, pad = W * 0.03;
     vctx.save();
@@ -900,6 +902,7 @@ function vPanel() {
       }
     }),
     h('button', { class: 'btn', text: '畫中畫／綠幕', title: '在影片上疊一段影片或圖片，可以去掉綠幕', onclick: addOverlayFile })));
+  if (V.mv && typeof mvVideoPanel === 'function') mvVideoPanel(root);
   el.append(h('h3', { text: '加入聲音' }));
   const sound = h('div', { class: 'btn-row two' });
   el.append(sound);
@@ -1531,7 +1534,7 @@ function newVideoProject() {
   if (V.music) V.music.el.pause();
   for (const v of V.voices) v.el.pause();
   for (const o of V.overlays) if (o.kind === 'video') o.el.pause();
-  V.clips = []; V.texts = []; V.music = null; V.voices = []; V.overlays = []; V.sel = V.selText = V.selVoice = V.selOver = null; V.t = 0; V.capShow = 'orig'; V.trLang = null;
+  V.clips = []; V.texts = []; V.music = null; V.voices = []; V.overlays = []; V.sel = V.selText = V.selVoice = V.selOver = null; V.t = 0; V.capShow = 'orig'; V.trLang = null; V.mv = null;
   if (typeof AU !== 'undefined') AU.made = false;
   VH.undo = []; VH.redo = []; VH.last = null; VH.key = '';
   rebuildTL(); vPanel(); seek(0); vCommit();

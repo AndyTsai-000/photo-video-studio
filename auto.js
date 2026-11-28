@@ -101,7 +101,7 @@ async function runAutoEdit() {
     pause();
     if (V.music) V.music.el.pause();
     for (const v of V.voices) v.el.pause();
-    V.clips = []; V.texts = []; V.music = null; V.voices = []; V.sel = V.selText = V.selVoice = null; V.t = 0;
+    V.clips = []; V.texts = []; V.music = null; V.voices = []; V.sel = V.selText = V.selVoice = null; V.t = 0; V.mv = null;
     V.aspect = AU.aspect;
     STT.auto = false;   // 字幕等片段挑好之後再處理，這裡先不要自動跑
     let items = AU.items.slice();
