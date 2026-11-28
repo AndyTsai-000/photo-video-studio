@@ -3,7 +3,7 @@
 const SONG_SR = 44100;
 const SONG = {
   desc: '', style: 'pop', mood: 'auto', len: '30', tempo: 'auto', lead: 'auto', end: 'end', title: '',
-  drums: true, bass: true, melody: true, vocal: false,
+  drums: true, bass: true, melody: true, vocal: false, singer: 'none', lyricText: '', male: false, writing: false,
   list: [], busy: false, step: '', playing: null, back: null, engine: '', note: '', picked: '', page: 'mv'
 };
 
@@ -945,11 +945,16 @@ function songSecs() {
   if (SONG.len === 'video') return clamp(songVideoLen() || 30, 8, 300);
   return +SONG.len || 30;
 }
+function songParams(s) {
+  const lyr = s.singer && s.singer !== 'none' && s.lyricText ? songParseLyrics(s.lyricText) : [];
+  if (!lyr.length) return s;
+  return { ...s, lyrics: lyr, sing: typeof singFor === 'function' ? singFor(s.singer, s.male) : null };
+}
 async function songEnsure(s) {
   if (s.wav) return s;
   if (s.rendering) return s.rendering;
   s.rendering = (async () => {
-    const r = await songRender(s, null);
+    const r = await songRender(songParams(s), null);
     s.wav = songWav(r.L, r.R); s.url = URL.createObjectURL(s.wav); s.dur = r.dur; s.bpm = r.bpm;
     s.peaks = songPeaks(r.L, r.R, 160);
     s.rendering = null;
@@ -986,22 +991,30 @@ async function songGenerate() {
       }
     }
     const secs = songSecs(), made = [], base = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
-    // 兩首同時合成（音訊合成在背景執行緒，同時跑比較快）
-    for (let k = 0; k < 2; k++) {
+    // 有人唱的話只做一首（唱歌要比較久）；純音樂兩首同時合成
+    const singing = SONG.singer !== 'none' && songParseLyrics(SONG.lyricText).length > 0;
+    if (SONG.singer !== 'none' && !singing) toast('還沒有歌詞，這次先做純音樂。可以按「AI 幫我寫歌詞」。', 5000);
+    for (let k = 0; k < (singing ? 1 : 2); k++) {
       const seed = (base + k * 7919) >>> 0, rnd = songRng(seed ^ 0x55aa);
       const title = SONG.title.trim() ? SONG.title.trim() + (k ? ' II' : '') : titles[k] || songTitle(rnd, cfg.style, cfg.mood === 'auto' ? '' : cfg.mood, made.map(m => m.title));
-      made.push({ id: 's' + seed, seed, title, desc: text, style: cfg.style, mood: cfg.mood, tempo: cfg.tempo, lead: SONG.lead, end: SONG.end, secs, drums: cfg.drums, bass: SONG.bass, melody: SONG.melody, vocal: cfg.vocal, made: Date.now() });
+      made.push({ id: 's' + seed, seed, title, desc: text, style: cfg.style, mood: cfg.mood, tempo: cfg.tempo, lead: SONG.lead, end: SONG.end, secs, drums: cfg.drums, bass: SONG.bass, melody: SONG.melody, vocal: singing ? false : cfg.vocal, made: Date.now() });
+      if (singing) Object.assign(made[k], { singer: SONG.singer, male: SONG.male, lyricText: SONG.lyricText.trim() });
     }
-    SONG.step = '正在作曲（兩個版本）…'; songPanel();
+    SONG.step = singing ? '正在作曲…' : '正在作曲（兩個版本）…'; songPanel();
+    if (singing && typeof SING !== 'undefined') SING.fast = (navigator.hardwareConcurrency || 4) <= 4 || matchMedia('(pointer: coarse)').matches;
     await new Promise(r => setTimeout(r, 30));
     const pct = [0, 0], t0 = performance.now();
     await Promise.all(made.map(async (s, k) => {
-      const r = await songRender(s, st => {
+      const p = songParams(s);
+      const r = await songRender(p, st => {
         const m = /(\d+)%/.exec(st);
+        if (singing) { SONG.step = st; songPanelStep(); return; }
         if (m) pct[k] = +m[1];
         SONG.step = /混音|調整/.test(st) && pct[0] + pct[1] >= 200 ? '正在混音…' : '正在演奏… ' + Math.round((pct[0] + pct[1]) / 2) + '%';
         songPanelStep();
       });
+      if (p.singError) toast('歌手這次沒辦法唱（' + (/http|load|fetch/i.test(p.singError.message || '') ? '下載不到模型' : '這台裝置跑不動') + '），已改成樂器演奏旋律。', 7000);
+      if (singing && typeof aiStatus === 'function') aiStatus(null);
       s.wav = songWav(r.L, r.R); s.url = URL.createObjectURL(s.wav); s.dur = r.dur; s.bpm = r.bpm; s.peaks = songPeaks(r.L, r.R, 160);
     }));
     SONG.lastSec = (performance.now() - t0) / 1000;
@@ -1107,6 +1120,32 @@ function openSongFrom(target) {
 
 // ── 畫面 ──
 let songStepEl = null;
+// AI 寫歌詞：Claude 版照描述寫；獨立網址照描述挑主題，用寫好的歌詞範本
+async function songWriteLyrics() {
+  if (SONG.writing) return;
+  SONG.writing = true; songPanel();
+  const desc = SONG.desc.trim();
+  let text = '';
+  try {
+    let sample = null;
+    if (window.claude && window.claude.use) { try { sample = await window.claude.use('sample'); } catch (e) { sample = null; } }
+    if (sample && desc) {
+      try {
+        const r = await sample.json('幫我寫一首短歌的歌詞，主題：「' + desc + '」。用台灣繁體中文，口語、好唱、押韻。主歌 4 句、副歌 4 句，每句 6～10 個字，不要標點符號。只回覆 JSON：{"title":"歌名","verse":["","","",""],"chorus":["","","",""]}');
+        const clean = a => (Array.isArray(a) ? a : []).map(x => String(x).replace(/[，。！？、,.!?\s]/g, '').slice(0, 12)).filter(Boolean).slice(0, 4);
+        const v = clean(r && r.verse), ch = clean(r && r.chorus);
+        if (v.length >= 2 && ch.length >= 2) { text = '[主歌]\n' + v.join('\n') + '\n[副歌]\n' + ch.join('\n'); if (r.title && !SONG.title.trim()) SONG.title = String(r.title).slice(0, 12); }
+      } catch (e) { text = ''; }
+    }
+    if (!text && typeof MV_THEMES !== 'undefined') {
+      const theme = Object.keys(MV_THEMES).find(k => MV_THEMES[k].re && MV_THEMES[k].re.test(desc)) || 'daily';
+      text = mvTemplateLyrics(theme, Date.now() >>> 0);
+      if (!desc) toast('在第 1 步寫下主題（例如：畢業旅行、阿嬤生日），歌詞會更貼近', 4500);
+    }
+  } finally { SONG.writing = false; }
+  if (text) SONG.lyricText = text;
+  songPanel();
+}
 function songPanelStep() { if (songStepEl) songStepEl.textContent = SONG.step; }
 function songPanel() {
   const el = $('#musicInner');
@@ -1197,6 +1236,19 @@ function songPanel() {
   const ti = h('input', { type: 'text', id: 'songTitle', maxlength: 20, placeholder: '不填會自動取名' });
   ti.value = SONG.title; ti.addEventListener('input', () => { SONG.title = ti.value; });
   more.append(h('label', { class: 'field', for: 'songTitle' }, '歌名', ti));
+  // 4 歌詞與演唱
+  c = card('4　要不要唱歌？');
+  chips(c, [['none', '純音樂'], ['ai', 'AI 歌手唱'], ['tts', '調音歌手唱']], SONG.singer, v => { SONG.singer = v; songPanel(); });
+  if (SONG.singer !== 'none') {
+    const ly = h('textarea', { id: 'songLyrics', rows: 6, maxlength: 600, placeholder: '[主歌]\n每一行是一句，一句 4～12 個字\n[副歌]\n副歌會重複、比較高' });
+    ly.value = SONG.lyricText;
+    ly.addEventListener('input', () => { SONG.lyricText = ly.value; });
+    c.append(h('label', { class: 'field', for: 'songLyrics' }, '歌詞', ly));
+    c.append(h('button', { class: 'btn wide', disabled: SONG.writing || SONG.busy, text: SONG.writing ? '正在寫歌詞…' : 'AI 幫我寫歌詞（照上面的描述）', onclick: songWriteLyrics }));
+    if (SONG.singer === 'tts') chips(c, [['f', '女聲'], ['m', '男聲']], SONG.male ? 'm' : 'f', v => { SONG.male = v === 'm'; });
+    if (window.claude && window.claude.use) c.append(h('p', { class: 'warn', text: '演唱要下載歌手模型，只有在獨立網址能用。在這裡會改成樂器演奏旋律。' }));
+    c.append(h('p', { class: 'hint', text: SONG.singer === 'ai' ? 'AI 歌手（幻晓伊）唱得比較自然。第一次要下載約 85MB，唱一首大約 1 到 3 分鐘，建議用電腦。有人唱時每次只做一首。' : '調音歌手用語音念出每個字再調成旋律，像機器人在唱，速度快、手機也能用。' }));
+  }
   // 開始
   const go = h('section', { class: 'auto-card auto-go song-go' });
   go.append(h('button', { class: 'btn primary wide big', disabled: SONG.busy, text: SONG.busy ? '作曲中…' : '開始作曲', onclick: songGenerate }));
@@ -1237,7 +1289,7 @@ function songCardEl(s) {
     const r = wave.getBoundingClientRect(); songAudio.currentTime = clamp((e.clientX - r.left) / r.width, 0, 0.999) * (s.dur || 1);
   });
   const mood = SONG_MOODS.find(m => m[0] === s.mood);
-  const tags = [st.name, s.mood !== 'auto' && mood ? mood[1] : null, s.bpm ? s.bpm + ' BPM' : null, s.vocal ? '人聲合唱' : null].filter(Boolean);
+  const tags = [st.name, s.mood !== 'auto' && mood ? mood[1] : null, s.bpm ? s.bpm + ' BPM' : null, s.vocal ? '人聲合唱' : null, s.singer === 'ai' ? 'AI 歌手演唱' : s.singer === 'tts' ? '調音歌手演唱' : null].filter(Boolean);
   const isNew = SONG.fresh && SONG.fresh.includes(s.id);
   const back = SONG.back;
   const btn = (cls, text, fn, title) => h('button', { class: 'btn small' + (cls ? ' ' + cls : ''), text, title: title || text, onclick: fn });

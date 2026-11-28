@@ -3,7 +3,7 @@
 // 獨立網址：用關鍵字比對聽懂常見說法，數值依照片的明暗、鮮豔程度自動估；比對不出來時（電腦上）可以請瀏覽器裡的小型 AI 幫忙理解。
 // 不管哪一種，最後都變成同一份「步驟清單」，一步一步套用，每一步都能復原。
 const AIC = { text: '', busy: false, steps: null, before: null, unknown: false, engine: '' };
-const AIC_EXAMPLES = ['照片太暗，調亮一點，顏色鮮豔些', '皮膚磨皮、美白，臉瘦一點', '背景模糊，像單眼拍的', '天空換成藍天', '改成復古底片風', '裁成 IG 正方形，下面加一行字「週年慶」'];
+const AIC_EXAMPLES = ['照片太暗，調亮一點，顏色鮮豔些', '皮膚磨皮、美白，臉瘦一點', '背景模糊，像單眼拍的', '天空換成藍天', '把右下角的路人去掉', '改成復古底片風', '裁成 IG 正方形，下面加一行字「週年慶」'];
 const AIC_COLORS = [['酒紅', '#7b1f32'], ['淺藍', '#9cc7f0'], ['粉紅', '#ff8fb1'], ['咖啡', '#6b3e26'], ['白', '#ffffff'], ['黑', '#1a1a1a'], ['紅', '#e53935'], ['粉', '#ff8fb1'], ['橘', '#ff8a3d'], ['黃', '#ffd24a'], ['綠', '#43a047'], ['藍', '#3b7fd4'], ['紫', '#7d5ba6'], ['灰', '#9e9e9e'], ['銀', '#c7c9cc'], ['棕', '#6b3e26'], ['金', '#c9a36b'], ['米', '#f3e9dc']];
 const AIC_HAIR = { '#ffffff': '#c7c9cc', '#1a1a1a': '#1d1a1a', '#e53935': '#7b1f32', '#ff8fb1': '#e58fb0', '#3b7fd4': '#6f8fb8', '#9e9e9e': '#c7c9cc', '#ffd24a': '#c9a36b' };
 const AIC_ADJ_NAMES = Object.fromEntries(ADJ.map(a => [a[0], a[1]]));
@@ -44,6 +44,56 @@ function aicPos(c) {
   if (/中間|正中|中央/.test(c)) return 'center';
   return null;
 }
+// 「右下角」「左邊」這類位置 → 0～1 的範圍 [x, y, w, h]
+function aicRegion(c) {
+  const corner = aicCorner(c);
+  if (corner) return [corner[1] === 'r' ? 0.5 : 0, corner[0] === 'b' ? 0.5 : 0, 0.5, 0.5];
+  if (/左(邊|側|方)/.test(c)) return [0, 0, 0.5, 1];
+  if (/右(邊|側|方)/.test(c)) return [0.5, 0, 0.5, 1];
+  if (/上(面|方)|頂/.test(c)) return [0, 0, 1, 0.5];
+  if (/下(面|方)|底下/.test(c)) return [0, 0.5, 1, 0.5];
+  if (/中間|正中/.test(c)) return [0.2, 0.2, 0.6, 0.6];
+  return null;
+}
+// 「路人」「車」「狗」…… → 物件偵測模型（COCO）的類別
+const AIC_THINGS = [[/路人|人/, ['person']], [/機車|摩托車/, ['motorcycle']], [/腳踏車|單車|自行車/, ['bicycle']], [/車/, ['car', 'truck', 'bus', 'motorcycle']], [/狗/, ['dog']], [/貓/, ['cat']], [/鳥|鴿子/, ['bird']], [/椅子/, ['chair']], [/瓶子|寶特瓶/, ['bottle']], [/傘/, ['umbrella']], [/包包|背包/, ['handbag', 'backpack', 'suitcase']]];
+function aicTargets(c) { for (const [re, cats] of AIC_THINGS) if (re.test(c)) return cats; return null; }
+const DET_MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+// 找出要清除的東西：先用物件偵測框出位置，再用「自動選取」選出整個形狀。
+// 清路人時，畫面裡最大的那個人當作主角不清除
+async function aicFindObjects(base, region, cats) {
+  const v = await mpVision();
+  if (!PRO.det) PRO.det = await v.ObjectDetector.createFromOptions(PRO.files, { baseOptions: { modelAssetPath: DET_MODEL, delegate: 'CPU' }, runningMode: 'IMAGE', scoreThreshold: 0.25, maxResults: 20 });
+  const { c, s: k } = smallCopy(base, 1280), res = PRO.det.detect(c), W = base.width, H = base.height;
+  let boxes = res.detections.filter(d => d.categories.some(x => cats.includes(x.categoryName))).map(d => {
+    const b = d.boundingBox;
+    return { x: b.originX / k, y: b.originY / k, w: b.width / k, h: b.height / k };
+  }).sort((p, q) => q.w * q.h - p.w * p.h);
+  if (!boxes.length) return null;
+  if (cats.includes('person')) boxes = boxes.length === 1 ? boxes.filter(b => b.w * b.h < W * H * 0.12) : boxes.slice(1);
+  const r = region || [0, 0, 1, 1];
+  boxes = boxes.filter(b => { const cx = (b.x + b.w / 2) / W, cy = (b.y + b.h / 2) / H; return cx >= r[0] && cx <= r[0] + r[2] && cy >= r[1] && cy <= r[1] + r[3]; });
+  if (!boxes.length) return null;
+  const out = mk(W, H), ox = out.getContext('2d');
+  for (const b of boxes.slice(0, 6)) {
+    let sel = null;
+    const pts = [[0.5, 0.5], [0.5, 0.3], [0.5, 0.7]].map(([u, w]) => ({ x: b.x + b.w * u, y: b.y + b.h * w }));
+    try { sel = await aiSegment(base, pts); } catch (e) { sel = null; }
+    // 選出來的範圍要在框附近、而且不能比框大太多，不然就直接清整個框
+    let ok = false;
+    if (sel) {
+      const sx = sel.getContext('2d'), bx = Math.max(0, Math.floor(b.x - b.w * 0.3)), by = Math.max(0, Math.floor(b.y - b.h * 0.3)), bw = Math.min(W - bx, Math.ceil(b.w * 1.6)), bh = Math.min(H - by, Math.ceil(b.h * 1.6));
+      const inside = sx.getImageData(bx, by, bw, bh).data, all = sx.getImageData(0, 0, W, H).data;
+      let a = 0, t = 0;
+      for (let i = 3; i < inside.length; i += 16) if (inside[i] > 127) a++;
+      for (let i = 3; i < all.length; i += 16) if (all[i] > 127) t++;
+      ok = a > 20 && a >= t * 0.85 && a * 16 < b.w * b.h * 1.5;
+    }
+    if (ok) { ox.filter = 'blur(' + Math.max(2, Math.round(Math.min(b.w, b.h) * 0.03)) + 'px)'; ox.drawImage(sel, 0, 0); ox.drawImage(sel, 0, 0); ox.filter = 'none'; }
+    else { ox.fillStyle = '#ff3c5a'; ox.fillRect(b.x - b.w * 0.05, b.y - b.h * 0.04, b.w * 1.1, b.h * 1.08); }
+  }
+  return { mask: out, count: boxes.length };
+}
 function aicCorner(c) {
   const b = /下/.test(c), t = /上/.test(c), r = /右/.test(c), l = /左/.test(c);
   if ((b || t) && (r || l)) return (b ? 'b' : 't') + (r ? 'r' : 'l');
@@ -67,7 +117,7 @@ function aicParse(text) {
     else if (want(/修復|老照片|舊照片|高清|解析度|畫質|模糊.*(清楚|清晰)|(清楚|清晰).*模糊|很糊|拍糊/, c)) ops.push({ do: 'restore', kind: want(/臉/, c) && !want(/畫質|解析度/, c) ? 'face' : 'all' });
     // 浮水印、清除
     else if (want(/浮水印|水印|logo|LOGO|Logo/, c)) ops.push({ do: 'watermark', corner: aicCorner(c) });
-    else if (want(/路人|電線|垃圾|雜物|(去掉|去除|移除|清除|刪掉|拿掉|P掉|p掉).*(人|東西|物品|物件|車|招牌)/, c) && !want(/背景/, c)) ops.push({ do: 'remove', hint: c });
+    else if (want(/路人|電線|垃圾|雜物|(去掉|去除|移除|清除|刪掉|拿掉|P掉|p掉).*(人|東西|物品|物件|車|招牌)/, c) && !want(/背景/, c)) ops.push({ do: 'remove', hint: c, region: aicRegion(c), targets: aicTargets(c) });
     // 天空
     if (want(/天空|藍天|晚霞|星空|夜空|白雲/, c) && !want(/天空.*(太亮|過曝)/, c)) {
       const type = want(/星|夜/, c) ? 'night' : want(/晚霞|夕陽|日落/, c) ? 'sunset' : want(/黃昏|粉紫/, c) ? 'dusk' : want(/晴|萬里無雲|沒有雲/, c) ? 'clear' : 'clouds';
@@ -357,6 +407,14 @@ async function aicRun(o) {
         }
         if (sel) x.drawImage(sel, 0, 0);
         else { x.fillStyle = '#ff3c5a'; x.fillRect(bx - bw * 0.04, by - bh * 0.04, bw * 1.08, bh * 1.08); }
+      } else if (o.do === 'remove' && o.targets && o.targets.length) {
+        // 沒有框：自己找（Claude 沒回位置、或是獨立網址的規則判斷）
+        const what = o.targets.includes('person') ? '路人' : '要清除的東西';
+        let got = null;
+        try { aiStatus('正在找照片裡的' + what + '…', 1); got = await aicFindObjects(P.base, aicBox(o.region), o.targets); } catch (e) { got = null; }
+        aiStatus(null);
+        if (!got) { AIC.paint = 'remove'; fail('找不到' + (o.region ? '那個位置的' : '') + what + '，請在照片上塗一下要清除的地方，再按「清除塗紅的地方」'); }
+        P.mark = got.mask;
       } else {
         AIC.paint = o.do === 'remove' ? 'remove' : 'wm';
         fail(o.do === 'remove' ? '需要你在照片上塗一下要清除的東西，再按「清除塗紅的地方」' : '需要你把浮水印框起來或塗起來，再按清除');
@@ -504,7 +562,7 @@ PANELS.aicmd = function (el) {
   g.append(h('div', { class: 'aic-ex' }, AIC_EXAMPLES.map(t => h('button', { class: 'btn', text: t, disabled: AIC.busy, onclick: () => { AIC.text = t; showTool('aicmd'); } }))));
   g.append(h('p', {
     text: window.claude && window.claude.use ? 'AI 會先看照片再決定要用哪些工具、數值調多少。需要下載模型的功能（去背、換天空、清除等）只有在獨立網址才能用。'
-      : '會依照片的明暗自動決定數值。要清除特定的人或東西時，會請你自己在照片上塗一下位置。網站本來沒有的效果（例如幫人戴眼鏡、加一隻貓）做不到。'
+      : '會依照片的明暗自動決定數值。說「把右下角的路人去掉」「去掉左邊的車」會自動找出來清除，找不到時再請你塗一下位置。網站本來沒有的效果（例如幫人戴眼鏡、加一隻貓）做不到。'
   }));
   setTimeout(aicRenderSteps, 0);
 };

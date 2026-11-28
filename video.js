@@ -265,11 +265,19 @@ const offlineExport = () => !!(V.exporting && V.enc && V.enc.offline);
 function nearEvent() {
   const t = V.t, win = 0.3;
   let s = 0;
-  for (const c of V.clips) { s += clipDur(c); if (Math.abs(s - t) < win) return true; if (s > t + win) break; }
+  // 有轉場的交界：轉場期間兩段影片同時在解碼，整段轉場都要放慢
+  for (let i = 0; i < V.clips.length; i++) {
+    s += clipDur(V.clips[i]);
+    const nx = V.clips[i + 1], after = nx && nx.trans && nx.trans !== 'none' ? TRANS_DUR + 0.15 : win;
+    if (t > s - win && t < s + after) return true;
+    if (s > t + win) break;
+  }
   for (const o of V.overlays) { if (Math.abs(o.start - t) < win || Math.abs(o.start + o.out - o.in - t) < win) return true; }
   return false;
 }
 const playRate = () => offlineExport() ? V.rate * (nearEvent() ? 0.4 : 1) : 1;
+// 瀏覽器只接受 0.0625～16 倍，超出會直接丟錯讓匯出停住
+const setPR = (el, r) => { r = Math.min(16, Math.max(0.0625, r)); if (Math.abs(el.playbackRate - r) > 0.005) el.playbackRate = r; };
 function activate(c, local) {
   const prev = V.active;
   if (prev && prev.alt && prev.alt !== c.alt) prev.alt.pause();
@@ -283,7 +291,7 @@ function activate(c, local) {
   if (c.kind !== 'video') return;
   const v = c.el, want = c.in + local * c.speed;
   if (Math.abs(v.currentTime - want) > 0.08) v.currentTime = want;
-  v.playbackRate = c.speed * playRate();
+  setPR(v, c.speed * playRate());
   setGain(v, c.alt ? 0 : c.vol);
   v.play().catch(() => {});
   if (c.alt && !offlineExport()) { c.alt.playbackRate = c.speed; setGain(c.alt, c.vol); c.alt.currentTime = want; c.alt.play().catch(() => {}); }
@@ -311,7 +319,7 @@ function syncAudio(hard) {
   for (const a of audioItems()) {
     const local = V.t - a.start + a.offset, on = V.playing && V.t >= a.start && local < a.dur - 0.03 && (!off || a.vid);
     if (on) {
-      if (off) { const pr = playRate(); if (Math.abs(a.el.playbackRate - pr) > 0.005) a.el.playbackRate = pr; if (!a.el.paused && Math.abs(a.el.currentTime - local) > 0.25) a.el.currentTime = local; }
+      if (off) { const pr = playRate(); setPR(a.el, pr); if (!a.el.paused && Math.abs(a.el.currentTime - local) > 0.25) a.el.currentTime = local; }
       else if (a.vid && a.el.playbackRate !== 1) a.el.playbackRate = 1;
       if (a.el.paused || hard) {
         setGain(a.el, a.vol);
@@ -321,11 +329,28 @@ function syncAudio(hard) {
     } else if (!a.el.paused) a.el.pause();
   }
 }
+// 播放前先把字幕用到的字載好、畫過一次：第一次畫中文字要等字型，播放中才畫會頓一下
+function warmTexts() {
+  const items = [];
+  for (const tx of V.texts) { const c = V.clips.find(x => x.id === tx.clip), st = tx.auto && c ? c.cap : tx; if (st) items.push([capText(tx), FONTS[st.font || 'hei'][1], VC.height * (st.size || 6) / 100]); }
+  if (V.mv && V.mv.lyrics) { const fam = FONTS[(typeof MV_LOOKS !== 'undefined' && MV_LOOKS[V.mv.look] && MV_LOOKS[V.mv.look].font) || 'hei'][1]; for (const l of V.mv.lyrics) items.push([l.text, fam, VC.height * 0.05]); if (V.mv.title) items.push([V.mv.title, fam, VC.height * 0.08]); }
+  const key = items.map(i => i.join()).join('|');
+  if (!items.length || V.warmKey === key) return;
+  V.warmKey = key;
+  vctx.save(); vctx.globalAlpha = 0.004;
+  for (const [text, fam, size] of items) {
+    const font = '700 ' + Math.round(size) + 'px ' + fam;
+    if (document.fonts && document.fonts.load) document.fonts.load(font, text).catch(() => {});
+    vctx.font = font; vctx.fillText(text, 0, size);
+  }
+  vctx.restore();
+}
 function play() {
   const total = totalDur();
   if (total <= 0) { toast('先加入影片或圖片'); return; }
   if (V.t >= total - 0.03) V.t = 0;
   ensureAudio();
+  warmTexts();
   V.playing = true; V.active = null; V.lastTs = performance.now();
   $('#playBtn').textContent = '暫停';
   syncAudio(true);
@@ -358,8 +383,8 @@ function tick(now) {
     const v = c.el;
     if (offlineExport()) {
       const pr = playRate(), want = c.speed * pr;
-      if (Math.abs(v.playbackRate - want) > 0.005) v.playbackRate = want;
-      if (V.xf && Math.abs(V.xf.clip.el.playbackRate - V.xf.clip.speed * pr) > 0.005) V.xf.clip.el.playbackRate = V.xf.clip.speed * pr;
+      setPR(v, want);
+      if (V.xf) setPR(V.xf.clip.el, V.xf.clip.speed * pr);
     }
     if (v.paused && !v.ended && !V.busyPaused && v.currentTime < c.out - 0.02 && now - (V.retryAt || 0) > 500) {
       V.retryAt = now;
@@ -914,9 +939,7 @@ function vPanel() {
       else openMusicDialog();
     }
   }));
-  sound.append(h('button', { class: 'btn', text: '錄音', title: '用麥克風錄音，或選一個錄音檔', onclick: openRecordDialog }));
-  sound.append(h('button', { class: 'btn', text: '虛擬人聲', title: '打字變語音', onclick: openTtsDialog }));
-  sound.append(h('button', { class: 'btn', text: '口播', title: '自動寫口播腳本，用虛擬人聲念或自己對著提詞器錄', onclick: openNarrateDialog }));
+  sound.append(h('button', { class: 'btn', text: '配音', title: '自己錄音、打字讓虛擬人聲念，或 AI 寫口播稿', onclick: openVoiceMenu }));
   if (V.voices.length) {
     el = group(root, 'proj.voices', '錄音與人聲（' + V.voices.length + ' 段）', true);
     el.append(h('div', { class: 'chips' }, V.voices.map(v => h('button', {

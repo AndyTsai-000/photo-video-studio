@@ -918,3 +918,12 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
   .song-tabs { align-self: stretch; }
   .song-tabs button { flex: 1; padding: 8px 10px; }
 }
+
+/* v65：合併的工具切換、配音選單 */
+.tool-switch { align-self: stretch; margin: 2px 0 8px; }
+.tool-switch button { flex: 1; padding: 7px 8px; font-size: 13px; }
+.voice-picks { display: grid; gap: 8px; }
+.voice-pick { display: grid; gap: 3px; text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
+.voice-pick strong { font-size: 15px; }
+.voice-pick span { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.voice-pick:hover { border-color: var(--accent); background: var(--accent-soft); }

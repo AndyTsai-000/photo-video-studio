@@ -1374,7 +1374,8 @@ const PANELS = {
     chips(el, AI_MATTE_MODELS, P.cutModel, v => { P.cutModel = v; });
   },
   wm(el) {
-    el.append(h('h2', { text: '去除浮水印' }));
+    el.append(h('h2', { text: '清除' }));
+    toolSwitch(el, [['remove', '路人、雜物'], ['wm', '浮水印、文字']]);
     el.append(h('p', { text: '把浮水印、日期、Logo 框起來，按下面的按鈕就會把它清掉並補上背景。可以一次框好幾個地方。' }));
     el.append(h('h3', { text: '標記方式' }));
     chips(el, [['rect', '拖曳框選'], ['brush', '用筆刷塗']], P.wmMode, v => { P.wmMode = v; showTool('wm'); });
@@ -1387,7 +1388,8 @@ const PANELS = {
     el.append(h('p', { text: '請只用在你自己的照片，或你有權使用的圖片上。' }));
   },
   remove(el) {
-    el.append(h('h2', { text: '清除物件' }));
+    el.append(h('h2', { text: '清除' }));
+    toolSwitch(el, [['remove', '路人、雜物'], ['wm', '浮水印、文字']]);
     el.append(h('p', { text: P.autoObj ? '在不要的人、動物或物品上塗一下，會自動把整個範圍標成紅色，再按下面的按鈕就會清掉並補上背景。影子沒被選到的話，再塗一下影子。'
       : '把不要的路人、雜物、電線塗成紅色，再按下面的按鈕，會自動補上背景。塗的時候把整個東西連同影子都蓋住，效果最好。' }));
     el.append(h('button', { class: 'btn wide', 'aria-pressed': String(P.autoObj), text: '自動選取整個物件：' + (P.autoObj ? '開' : '關'), onclick: () => { P.autoObj = !P.autoObj; showTool('remove'); } }));
@@ -1487,7 +1489,8 @@ const PANELS = {
   },
   shape(el) {
     const root = el, m = Math.min(P.base.width, P.base.height);
-    el.append(h('h2', { text: '形狀' }));
+    el.append(h('h2', { text: '畫筆' }));
+    toolSwitch(el, [['brush', '畫筆、馬賽克'], ['shape', '箭頭、方框']]);
     el.append(h('div', { class: 'btn-row four' }, SHAPES.map(([kind, label]) => h('button', {
       class: 'btn', text: label,
       onclick: () => addObject({ type: 'shape', kind, x: P.base.width / 2, y: P.base.height / 2, size: m * 0.3, ratio: kind === 'rect' ? 60 : 100, lw: 6, rot: 0, color: P.shapeColor || '#ff3c5a', fill: false, alpha: 1 })
@@ -1507,6 +1510,7 @@ const PANELS = {
   },
   brush(el) {
     el.append(h('h2', { text: '畫筆' }));
+    toolSwitch(el, [['brush', '畫筆、馬賽克'], ['shape', '箭頭、方框']]);
     chips(el, [['doodle', '塗鴉'], ['mosaic', '馬賽克'], ['erase', '擦掉塗鴉']], P.brushMode, v => { P.brushMode = v; showTool('brush'); });
     if (P.brushMode === 'doodle') {
       el.append(h('h3', { text: '顏色' }));
@@ -1536,13 +1540,19 @@ const PANELS = {
     slider(el, { label: '邊框寬度', min: 1, max: 20, value: P.frame.size, def: 5, onStart: pushHistory, onInput: v => { P.frame.size = v; requestRender(); } });
   }
 };
+// 合併成同一顆按鈕的工具：去除浮水印放在「清除」裡、形狀放在「畫筆」裡
+const TOOL_ALIAS = { wm: 'remove', shape: 'brush' };
+function toolSwitch(el, items) {
+  el.append(h('div', { class: 'song-tabs tool-switch' }, items.map(([k, label]) => h('button', { 'aria-selected': String(P.tool === k), text: label, onclick: () => { if (P.tool !== k) { P.sel = null; showTool(k); requestRender(); } } }))));
+}
 function showTool(tool) {
   const wasCrop = P.tool === 'crop';
   P.tool = tool;
   if (tool !== 'beauty') P.liqOn = false;
   if (tool !== 'cutout') P.maskBrush = '';
-  $$('#photoTools button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === tool)));
-  { const b = $('#photoTools [data-tool="' + tool + '"]'); if (b && MODE === 'photo') b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }   // 手機上工具列可以左右滑：選到的那個要看得到
+  const shown = TOOL_ALIAS[tool] || tool;
+  $$('#photoTools button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === shown)));
+  { const b = $('#photoTools [data-tool="' + shown + '"]'); if (b && MODE === 'photo') b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }   // 手機上工具列可以左右滑：選到的那個要看得到
   const el = $('#photoPanel');
   el.replaceChildren();
   if (P.base) PANELS[tool](el);
@@ -1560,6 +1570,7 @@ function initPhoto() {
   const order = PHOTO_GROUPS.flatMap(g => g[1]), rank = k => { const i = order.indexOf(k); return i < 0 ? 99 : i; };
   let grp = '';
   for (const [key, label] of PHOTO_TOOLS.slice().sort((a, b) => rank(a[0]) - rank(b[0]))) {
+    if (TOOL_ALIAS[key]) continue;
     const g = (PHOTO_GROUPS.find(x => x[1].includes(key)) || ['其他'])[0];
     if (g !== grp) { nav.append(h('div', { class: 'tool-sep', text: g })); grp = g; }
     const b = h('button', { 'data-tool': key, 'aria-pressed': 'false', onclick: () => { P.sel = null; setPanelOff('photo', false); showTool(key); requestRender(); } });

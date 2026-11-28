@@ -23,6 +23,21 @@ function voiceDialogClosed() {
 }
 
 // ── 錄音 ──
+// 「配音」：錄音、虛擬人聲、口播三種做法放在同一個入口
+function openVoiceMenu() {
+  if (!V.clips.length) { toast('先加入影片或圖片'); return; }
+  pause();
+  const card = $('#dlgCard');
+  card.style.maxWidth = '520px';
+  card.replaceChildren(h('h2', { text: '配音' }), h('p', { text: '聲音會從播放頭現在的位置（' + fmtTime(V.t) + '）開始，之後可以在時間軸上拖曳調整。' }));
+  const pick = (title, desc, fn) => h('button', { class: 'voice-pick', onclick: fn }, h('strong', { text: title }), h('span', { text: desc }));
+  card.append(h('div', { class: 'voice-picks' },
+    pick('自己錄音', '用麥克風邊看畫面邊講，或選已經錄好的聲音檔', openRecordDialog),
+    pick('打字讓虛擬人聲念', '輸入一段文字，選男聲或女聲念出來', openTtsDialog),
+    pick('AI 寫口播稿', '說主題就幫你寫好每一段的稿子，再用虛擬人聲念或對著提詞器自己錄，可同時變成字幕', openNarrateDialog)));
+  card.append(h('div', { class: 'actions' }, h('button', { class: 'btn', text: '關閉', onclick: () => { $('#dlg').hidden = true; } })));
+  $('#dlg').hidden = false;
+}
 function openRecordDialog() {
   if (!V.clips.length) { toast('先加入影片或圖片'); return; }
   pause();
