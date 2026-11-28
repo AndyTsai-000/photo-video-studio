@@ -36,6 +36,11 @@
         <p class="home-lead">修圖、拼圖、剪輯影片都在這裡完成。檔案只在你的裝置上處理，不會上傳。</p>
         <div class="home-badges"><span>免費</span><span>不用註冊</span><span>檔案不上傳</span><span>最高 4K</span></div>
       </div>
+      <button class="home-cmd" id="homeCmd" type="button">
+        <span class="qi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L14.5 9.5M12.8 7.8l3.4 3.4"/><path d="M18 3l.9 2.1L21 6l-2.1.9L18 9l-.9-2.1L15 6l2.1-.9zM8 3.5l.6 1.4 1.4.6-1.4.6L8 7.5l-.6-1.4L6 5.5l1.4-.6z"/></svg></span>
+        <span class="hc-t"><strong>AI 指令修圖</strong><small>打一句「太暗了、磨皮、背景模糊」，AI 自動用修圖工具幫你修好</small></span>
+        <span class="hc-go">開始</span>
+      </button>
       <h2 class="home-sub">快速開始</h2>
       <div class="quick" id="quickGrid"></div>
       <h2 class="home-sub">AI 主打</h2>
@@ -48,7 +53,7 @@
         <button class="home-card home-feature" data-go="avatar">
           <canvas id="homeAvatar" width="480" height="300"></canvas>
           <strong>虛擬人</strong>
-          <span>放一張人像照片，輸入想說的話，照片裡的人就會開口把這段話說出來，做成影片。</span>
+          <span>放一張人像照片，輸入想說的話或放一段錄音，照片裡的人就會對著嘴型開口說話，做成影片。</span>
         </button>
       </div>
       <h2 class="home-sub">三大工具</h2>
@@ -222,14 +227,14 @@
   }
   // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
   (function () {
-    var VERSION = '61', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
+    var VERSION = '62', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
     window.APP_VERSION = VERSION;
     if (bust) {
       var css = document.createElement('link');
       css.rel = 'stylesheet'; css.href = 'app.css' + bust;
       document.head.appendChild(css);
     }
-    ['core', 'ai', 'photo', 'collage', 'video', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'voice', 'narrate', 'afx', 'vfx', 'ui', 'main'].forEach(function (name) {
+    ['core', 'ai', 'photo', 'collage', 'video', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'ui', 'main'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = name + '.js' + bust; s.async = false;
       document.body.appendChild(s);

@@ -87,7 +87,7 @@ const AV = {
   img: null, pix: null, face: null, frame: null,
   text: '', gender: 'f', lang: 'zh', audio: null, lines: [], rec: null,
   el: null, playing: false, t: 0, amt: 70, blink: true, sway: true, caps: true, aspect: 'orig',
-  rig: null, style: 'natural', head: 100, smile: 0, brows: true,
+  rig: null, style: 'natural', head: 100, smile: 0, brows: true, src: 'tts', secs: 20, topic: '',
   busy: false, cancel: false, tts: null, detector: null
 };
 
@@ -216,7 +216,7 @@ function sampleAt(arr, t) {
 // 時間 t 的整體姿勢：嘴巴跟著聲音，頭和眉毛是「緩慢的隨機擺動」加上「語氣加重時點一下頭、挑一下眉」
 function poseAt(t) {
   const a = AV.audio, r = AV.rig, st = AV_STYLES.find(x => x[0] === AV.style)[2], k = AV.head / 100 * st.head;
-  const open = sampleAt(a && a.env, t), wide = sampleAt(a && a.wide, t);
+  const open = sampleAt(a && a.env, t), wide = sampleAt(a && a.wide, t), tone = sampleAt(a && a.tone, t);
   let nod = 0, brow = 0;
   if (a) for (const e of a.emph) {
     const d = t - e + 0.1;
@@ -225,14 +225,16 @@ function poseAt(t) {
   }
   // 幾個不同快慢的波疊起來，看起來不會像規律的鐘擺
   const yaw = (Math.sin(t * 0.53 + 1.3) * 0.55 + Math.sin(t * 1.27 + 0.4) * 0.3 + Math.sin(t * 2.9) * 0.08) * 4.5 * k;
-  const pitch = (Math.sin(t * 0.61 + 2.1) * 0.5 + Math.sin(t * 1.53) * 0.3) * 2.4 * k + nod * 3.4 * st.nod * AV.head / 100 + open * 0.9 * k;
+  // 聲音拉高時頭微微抬起、眉毛跟著挑；沒說話時只剩很慢的呼吸起伏
+  const pitch = (Math.sin(t * 0.61 + 2.1) * 0.5 + Math.sin(t * 1.53) * 0.3) * 2.4 * k + nod * 3.4 * st.nod * AV.head / 100 + open * 0.9 * k - Math.max(0, tone) * 1.6 * k;
   const roll = (Math.sin(t * 0.41 + 0.7) * 0.6 + Math.sin(t * 1.1 + 2) * 0.25) * 2.2 * k;
   return {
-    jaw: open * (r.chinY - r.lipMid) * 0.3 * AV.amt / 100 * (1 - 0.35 * wide),
-    wide: wide * 0.9 - open * 0.3, smile: AV.smile / 100 * (1 - open * 0.25),
-    brow: AV.brows ? Math.min(1, brow * st.brow) * 0.9 + open * 0.12 : 0,
+    jaw: open * (r.chinY - r.lipMid) * 0.32 * AV.amt / 100 * (1 - 0.3 * Math.max(0, wide)),
+    wide: wide - open * 0.2, smile: AV.smile / 100 * (1 - open * 0.25),
+    upper: open * Math.max(0, wide) * 0.6,
+    brow: AV.brows ? Math.min(1, brow * st.brow * 0.9 + Math.max(0, tone - 0.35) * 0.9 * st.brow) + open * 0.1 : 0,
     blink: blinkAt(t), yaw, pitch, roll,
-    tx: Math.sin(t * 0.37 + 0.5) * r.size * 0.012 * k, ty: Math.sin(t * 0.83) * r.size * 0.006 * k
+    tx: Math.sin(t * 0.37 + 0.5) * r.size * 0.012 * k, ty: Math.sin(t * 0.83) * r.size * 0.006 * k + Math.sin(t * Math.PI * 2 / 4.2) * r.size * 0.004
   };
 }
 function openAt(t) {
@@ -316,37 +318,95 @@ async function setAvatarPhoto(file) {
     avatarPanel();   // 處理期間按鈕是停用的，結束後重畫才會恢復
   }
 }
-// 把一段聲音設成虛擬人要說的話：算出每 1/60 秒的嘴巴開合程度
+// 原地 FFT（長度要是 2 的次方）
+function fftIn(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a), half = len >> 1;
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < half; k++) {
+        const p = i + k, q = p + half, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
+        re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
+        const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+      }
+    }
+  }
+}
+// 聽聲音決定嘴型（每 1/60 秒一格）：
+//   張多大：音量，再看第一共振峰的高低（ㄚ高、ㄧㄨ低）決定這個母音嘴巴本來要張多開
+//   嘴角寬窄：第二共振峰高（ㄧ、ㄝ）嘴角往兩邊拉；能量都集中在低頻（ㄨ、ㄛ）嘴巴嘟圓、往中間收；ㄙㄒ這類氣音牙齒合著、嘴角微拉
+//   音調：說話時聲音的高低，拿來挑眉、抬頭
+function avAnalyze(pcm) {
+  const hop = 800, N = 2048, n = Math.floor(pcm.length / hop), bin = 48000 / N;
+  const re = new Float64Array(N), im = new Float64Array(N), win = new Float64Array(N);
+  for (let k = 0; k < N; k++) win[k] = 0.5 - 0.5 * Math.cos(2 * Math.PI * k / N);
+  const rms = new Float32Array(n), shape = new Float32Array(n), spread = new Float32Array(n), round = new Float32Array(n), fric = new Float32Array(n), pitch = new Float32Array(n);
+  const b = hz => Math.round(hz / bin);
+  for (let i = 0; i < n; i++) {
+    const c0 = i * hop + hop / 2 - N / 2;
+    let s2 = 0;
+    for (let k = 0; k < N; k++) { const j = c0 + k, v = j >= 0 && j < pcm.length ? pcm[j] : 0; re[k] = v * win[k]; im[k] = 0; }
+    for (let j = i * hop, e = Math.min(pcm.length, j + hop); j < e; j += 2) s2 += pcm[j] * pcm[j];
+    rms[i] = Math.sqrt(s2 / (hop / 2));
+    fftIn(re, im);
+    const E = (lo, hi) => { let t = 0; for (let k = b(lo); k < b(hi); k++) t += re[k] * re[k] + im[k] * im[k]; return t; };
+    let w1 = 0, f1 = 0;
+    for (let k = b(250); k < b(1000); k++) { const m = re[k] * re[k] + im[k] * im[k]; w1 += m; f1 += m * k * bin; }
+    const low = E(80, 250), e1 = w1, e2 = E(1000, 1800), e3 = E(1800, 3400), eh = E(3800, 9000), tot = low + e1 + e2 + e3 + eh + 1e-12;
+    // 用標準國語的「啊、衣、嗚、喔、思」量過：第一共振峰重心 啊 800Hz、喔 680、衣 350、嗚 390；
+    // 1800～3400Hz 對 250～1000Hz 的能量比（對數）啊 -0.9、衣 -2.4、喔 -4.0、嗚 -5.1
+    shape[i] = w1 > 0 ? clamp((f1 / w1 - 380) / 330, 0, 1) : 0;
+    const r3 = Math.log10((e3 + 1e-12) / (e1 + 1e-12));
+    spread[i] = clamp((r3 + 4) / 2, 0, 1) * (1 - 0.6 * shape[i]);
+    round[i] = clamp((-r3 - 3) / 1.5, 0, 1);
+    fric[i] = eh / tot;
+    // 音調：功率頻譜做反 FFT 就是自相關，找 75～400Hz 之間最像的週期
+    for (let k = 0; k < N; k++) { re[k] = re[k] * re[k] + im[k] * im[k]; im[k] = 0; }
+    fftIn(re, im);
+    let best = 0, lag = 0;
+    for (let L = 120; L <= 640; L++) if (re[L] > best) { best = re[L]; lag = L; }
+    pitch[i] = re[0] > 0 && best / re[0] > 0.4 ? 48000 / lag : 0;
+  }
+  return { n, rms, shape, spread, round, fric, pitch };
+}
+// 把一段聲音設成虛擬人要說的話：算出每 1/60 秒的嘴型
 async function setAvatarAudio(blob, text) {
   const pcm = await decodeMono48k(blob);
-  const hop = 800, n = Math.floor(pcm.length / hop), raw = new Float32Array(n), env = new Float32Array(n + 2);
-  for (let i = 0; i < n; i++) { let s = 0; for (let j = i * hop, e = j + hop; j < e; j += 2) s += pcm[j] * pcm[j]; raw[i] = Math.sqrt(s / (hop / 2)); }
+  const A = avAnalyze(pcm), n = A.n, raw = A.rms, env = new Float32Array(n + 2), wide = new Float32Array(n + 2), tone = new Float32Array(n + 2);
   const sorted = Float32Array.from(raw).sort(), ref = Math.max(1e-4, sorted[Math.floor(n * 0.9)] || 0);
-  let v = 0;
+  const voicedP = Array.from(A.pitch).filter(p => p > 0).sort((a, b) => a - b), mid = voicedP.length ? voicedP[voicedP.length >> 1] : 0;
+  let v = 0, wv = 0, tv = 0;
+  // 嘴巴比聲音早一點動（真人說話時嘴型會先擺好），所以往前看兩格
+  const LEAD = 2;
   for (let i = 0; i < n; i++) {
-    const target = clamp((raw[i] / ref - 0.1) * 1.2, 0, 1);
-    v += (target - v) * (target > v ? 0.55 : 0.28);   // 張開快、合起來慢一點，比較像真的在說話
+    const j = Math.min(n - 1, i + LEAD), loud = clamp((raw[j] / ref - 0.1) * 1.2, 0, 1);
+    const hiss = A.fric[j] > 0.32 && !A.pitch[j];
+    const target = hiss ? Math.min(loud, 0.22) : loud * (0.42 + 0.58 * A.shape[j]);
+    v += (target - v) * (target > v ? 0.55 : 0.3);   // 張開快、合起來慢一點，比較像真的在說話
     env[i] = v;
-  }
-  // 嘴型寬窄：ㄙ、ㄒ、ㄧ這類聲音高頻多，嘴角往兩邊拉；ㄨ、ㄛ這類低沉的聲音嘴巴比較圓
-  const wide = new Float32Array(n + 2);
-  let wv = 0;
-  for (let i = 0; i < n; i++) {
-    let z = 0;
-    for (let j = i * hop + 1, e = j + hop - 1; j < e; j++) if ((pcm[j] >= 0) !== (pcm[j - 1] >= 0)) z++;
-    const target = raw[i] / ref < 0.12 ? 0 : clamp((z / hop - 0.05) / 0.13, 0, 1);
-    wv += (target - wv) * 0.4;
+    const wt = loud < 0.12 ? 0 : hiss ? 0.55 : clamp(A.spread[j] - A.round[j], -1, 1);
+    wv += (wt - wv) * 0.35;
     wide[i] = wv;
+    const tt = A.pitch[j] && mid ? clamp(Math.log2(A.pitch[j] / mid) * 2.2, -1, 1) : tv * 0.9;
+    tv += (tt - tv) * 0.12;
+    tone[i] = tv;
   }
   // 語氣加重的地方：音量從小突然變大，而且跟上一次隔一小段時間
   const emph = [];
   for (let i = 8; i < n; i++) {
-    if (env[i] > 0.7 && env[i - 7] < 0.42 && (!emph.length || i / 60 - emph[emph.length - 1] > 0.75)) emph.push(i / 60);
+    if (env[i] > 0.62 && env[i - 7] < 0.38 && (!emph.length || i / 60 - emph[emph.length - 1] > 0.75)) emph.push(i / 60);
   }
   avatarStop();
   if (AV.audio) URL.revokeObjectURL(AV.audio.url);
   const dur = pcm.length / 48000, url = URL.createObjectURL(blob);
-  AV.audio = { pcm, env, wide, emph, dur, url };
+  AV.audio = { pcm, env, wide, tone, emph, dur, url };
   AV.lines = text ? splitCaption({ text, start: 0.05, end: Math.max(0.2, dur - 0.05) }) : [];
   AV.el = new Audio(url);
   AV.el.addEventListener('ended', () => { avatarStop(); AV.t = 0; avatarRefresh(); });
@@ -388,10 +448,12 @@ async function avatarSpeak() {
   const text = AV.text.trim();
   if (AV.busy) return;
   if (!voiceFor(AV.lang, AV.gender)) { toast('這個語言沒有語音模型，請改用麥克風錄音'); return; }
+  if (text.length > 600) toast('文字比較長，產生語音要等一下…', 4000);
   if (!text) { toast('先輸入要讓人像說的話'); return; }
   AV.busy = true; avatarPanel();
   try {
     await setAvatarAudio(await synthSpeech(text, AV.lang, AV.gender), text);
+    AV.audio.from = 'tts';
     aiStatus(null);
     AV.busy = false;
     avatarPanel(); avatarRefresh();
@@ -418,6 +480,7 @@ async function avatarRecord() {
     AV.rec = null;
     try {
       await setAvatarAudio(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), AV.text.trim());
+      AV.audio.from = 'mic';
       avatarPanel(); avatarRefresh(); avatarPlay();
     } catch (e) { toast('錄音沒有成功，請再試一次'); avatarPanel(); }
   };
@@ -461,6 +524,11 @@ async function avatarEncode() {
     const cfg = { codec: 'avc1.' + lv, width: w, height: hh, bitrate: Math.round(w * hh * fps * 0.12), framerate: fps, avc: { format: 'avc' } };
     try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) { vcfg = cfg; break; } } catch (e) { /* 試下一個 */ }
   }
+  // 有些瀏覽器的硬體編碼器編兩格就卡住（手動剪輯也遇過），先試編幾格，卡住就改用軟體編碼
+  if (vcfg && !(await encoderWorks(vcfg))) {
+    const soft = { ...vcfg, hardwareAcceleration: 'prefer-software' };
+    try { vcfg = (await VideoEncoder.isConfigSupported(soft)).supported && (await encoderWorks(soft)) ? soft : null; } catch (e) { vcfg = null; }
+  }
   const acfg = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 };
   if (!vcfg || !(await AudioEncoder.isConfigSupported(acfg)).supported) throw new Error('unsupported');
   const target = new Mp4Muxer.ArrayBufferTarget();
@@ -480,7 +548,10 @@ async function avatarEncode() {
       ve.encode(frame, { keyFrame: i % (fps * 2) === 0 });
       frame.close();
       // 編碼器忙不過來就等一下，也讓畫面有機會更新進度
-      while (ve.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 4));
+      for (let w = 0; ve.encodeQueueSize > 4; w++) {
+        if (w > 2500) throw new Error('編碼器沒有回應，請重新整理頁面再試一次');
+        await new Promise(r => setTimeout(r, 4));
+      }
       if (i % 8 === 0) { aiStatus('正在製作影片…', i / N); await new Promise(r => setTimeout(r, 0)); }
     }
     const pcm = AV.audio.pcm, CH = 4800;
@@ -531,42 +602,79 @@ function syncAvatarEmpty() {
   $('#avatarPanel').hidden = $('#avatarFoot').hidden = empty;
   $('#avatar').classList.toggle('is-empty', empty);
 }
+// 「AI 幫我寫」：把框裡的主題或重點寫成一段口語的講稿（Claude 版用 Claude，獨立網址用口播的範本＋瀏覽器 AI）
+async function avatarWrite() {
+  const topic = AV.text.trim();
+  if (AV.busy) return;
+  if (!topic) { toast('先在框裡寫下主題或重點，例如：新品沙發、透氣布料、限時 85 折', 4500); $('#avText') && $('#avText').focus(); return; }
+  AV.busy = true; avatarPanel();
+  const want = Math.max(40, Math.min(220, AV.secs * SC_CPS)), segs = [{ start: 0, end: AV.secs, target: want }];
+  const keep = { topic: SC.topic, style: SC.style };
+  SC.topic = topic; SC.style = /折|優惠|特價|限時|下單|買/.test(topic) ? 'promo' : /教|步驟|怎麼/.test(topic) ? 'teach' : 'intro';
+  let text = '';
+  try {
+    let sample = null;
+    if (scHasClaude()) { try { sample = await window.claude.use('sample'); } catch (e) { sample = null; } }
+    if (sample) {
+      aiStatus('Claude 正在寫講稿…', 1);
+      try {
+        const r = await sample('你是短影音口播文案寫手。用台灣繁體中文，把下面的主題或重點寫成一段大約 ' + want + ' 字、口語自然、句子短、可以直接念出來的講稿。只能用提供的資訊，不要編造價格或數字。不要標題、表情符號、編號或動作描述，只回覆講稿本身。\n\n主題與重點：' + topic, { cache: false });
+        text = scClean(r && r.text).replace(/\n+/g, '');
+      } catch (e) { text = ''; }
+    } else if (scEngine() === 'ai') {
+      try { text = (await scWriteLocal(segs, [''])).join(''); } catch (e) { scDropWorker(); text = ''; }
+    }
+    if (!text) text = scTemplate(segs, ['']).join('');
+  } finally { SC.topic = keep.topic; SC.style = keep.style; aiStatus(null); }
+  AV.topic = topic; AV.text = text.slice(0, 2000);
+  AV.busy = false; avatarPanel();
+  toast('寫好了，可以直接修改，再按「產生語音並播放」', 3500);
+}
 function avatarPanel() {
   const root = $('#avatarPanel');
   root.replaceChildren();
   if (!AV.img) return;
   root.append(h('h2', { text: '虛擬人' }));
-  root.append(h('button', { class: 'btn wide', text: '換一張人像照片', onclick: async () => { const [f] = await pickFiles($('#fileImg')); if (f) setAvatarPhoto(f); } }));
+  root.append(h('button', { class: 'btn wide', disabled: AV.busy, text: '換一張人像照片', onclick: async () => { const [f] = await pickFiles($('#fileImg')); if (f) setAvatarPhoto(f); } }));
 
-  let el = group(root, 'av.say', '1　要說的話', true);
-  const ta = h('textarea', { id: 'avText', rows: 5, maxlength: 600, placeholder: '在這裡輸入要讓人像說的話，例如：大家好，歡迎來到我的頻道。' });
+  let el = group(root, 'av.say', '1　角色要說什麼', true);
+  chips(el, [['tts', '打字'], ['file', '上傳錄音'], ['mic', '麥克風']], AV.src, v => { AV.src = v; avatarPanel(); });
+  el.lastElementChild.classList.add('three');
+  const tts = AV.src === 'tts';
+  const ta = h('textarea', { id: 'avText', rows: tts ? 6 : 3, maxlength: 2000, placeholder: tts ? '輸入要讓照片裡的人說的話，例如：大家好，歡迎來到我的頻道。也可以只寫主題或重點，再按「AI 幫我寫成講稿」。' : '（選填）輸入這段話的文字，會變成字幕' });
   ta.value = AV.text;
-  ta.addEventListener('input', () => { AV.text = ta.value; });
-  el.append(h('label', { class: 'field', for: 'avText' }, '文字內容（最多 600 字）', ta));
-  el.append(h('h3', { text: '聲音' }));
-  chips(el, [['f', '女聲'], ['m', '男聲']], AV.gender, v => { AV.gender = v; avatarPanel(); });
-  el.append(h('h3', { text: '語言' }));
-  chips(el, AV_LANGS.map(l => [l[0], l[1]]), AV.lang, v => { AV.lang = v; avatarPanel(); });
-  const voice = voiceFor(AV.lang, AV.gender), langName = AV_LANGS.find(l => l[0] === AV.lang)[1];
-  if (voice) {
-    if (voice.shift !== 1) el.append(h('p', { text: langName + '只有' + (AV.gender === 'm' ? '女聲' : '男聲') + '的語音模型，' + (AV.gender === 'm' ? '男聲' : '女聲') + '是把音調' + (AV.gender === 'm' ? '調低' : '調高') + '模擬出來的，聽起來會比較不自然。' }));
-    if (AV.lang === 'zh') el.append(h('p', { text: '中文是標準國語口音。' }));
+  const count = h('small', { class: 'av-count', text: AV.text.length + ' / 2000' });
+  ta.addEventListener('input', () => { AV.text = ta.value; count.textContent = ta.value.length + ' / 2000'; });
+  el.append(h('label', { class: 'field', for: 'avText' }, tts ? '要說的話' : '字幕文字', ta), count);
+  if (tts) {
+    const sel = h('select', { 'aria-label': '講稿長度', onchange: e => { AV.secs = +e.target.value; } },
+      [[10, '約 10 秒'], [20, '約 20 秒'], [30, '約 30 秒'], [60, '約 1 分鐘']].map(([v, t]) => { const o = h('option', { value: String(v), text: t }); if (AV.secs === v) o.selected = true; return o; }));
+    el.append(h('div', { class: 'av-write' }, h('button', { class: 'btn', disabled: AV.busy, text: 'AI 幫我寫成講稿', onclick: avatarWrite }), sel));
+    el.append(h('h3', { text: '聲音' }));
+    chips(el, [['f', '女聲'], ['m', '男聲']], AV.gender, v => { AV.gender = v; avatarPanel(); });
+    el.append(h('h3', { text: '語言' }));
+    chips(el, AV_LANGS.filter(l => l[2]).map(l => [l[0], l[1]]), AV.lang, v => { AV.lang = v; avatarPanel(); });
+    const voice = voiceFor(AV.lang, AV.gender), langName = AV_LANGS.find(l => l[0] === AV.lang)[1];
+    if (voice && voice.shift !== 1) el.append(h('p', { text: langName + '只有' + (AV.gender === 'm' ? '女聲' : '男聲') + '的語音模型，' + (AV.gender === 'm' ? '男聲' : '女聲') + '是把音調' + (AV.gender === 'm' ? '調低' : '調高') + '模擬出來的，聽起來會比較不自然。' }));
+    if (AV.lang === 'zh') el.append(h('p', { text: '中文是標準國語口音。台語、客語請改用「麥克風錄音」或「上傳錄音」。' }));
     else if (AV.lang !== 'en') el.append(h('p', { text: '請直接輸入' + langName + '，程式不會幫你翻譯。' }));
-    el.append(h('button', { class: 'btn primary wide', disabled: AV.busy, text: AV.audio ? '重新產生語音' : '產生語音並播放', onclick: avatarSpeak }));
+    el.append(h('button', { class: 'btn primary wide', disabled: AV.busy, text: AV.audio && AV.audio.from === 'tts' ? '重新產生語音' : '產生語音並播放', onclick: avatarSpeak }));
+  } else if (AV.src === 'file') {
+    el.append(h('button', {
+      class: 'btn primary wide', disabled: AV.busy, text: '選錄音檔（mp3、m4a、wav）', onclick: async () => {
+        const [f] = await pickFiles($('#fileAudio'));
+        if (!f) return;
+        try { await setAvatarAudio(f, AV.text.trim()); AV.audio.from = 'file'; avatarPanel(); avatarRefresh(); avatarPlay(); } catch (e) { toast('這個聲音檔讀不了，請換 mp3、m4a 或 wav'); }
+      }
+    }));
+    el.append(h('p', { text: '可以用自己錄好的旁白、台語或客語，或別人的配音（請先取得同意）。照片裡的人會照著這段聲音對嘴型。' }));
   } else {
-    el.append(h('p', { text: langName + '目前沒有能把文字直接唸出來的語音模型。請按下面的按鈕，用麥克風自己唸一段' + langName + '，人像會跟著你的聲音開口。上面輸入的文字會當成字幕。' }));
+    el.append(h('button', { class: 'btn primary wide', disabled: AV.busy, 'aria-pressed': String(!!AV.rec), text: AV.rec ? '錄音中…按這裡停止' : '開始錄音', onclick: avatarRecord }));
+    el.append(h('p', { text: '對著麥克風說話，說完再按一次停止。照片裡的人會照著你的聲音對嘴型，任何語言都可以，包括台語、客語。' }));
   }
-  el.append(h('button', { class: 'btn wide' + (voice ? '' : ' primary'), disabled: AV.busy, 'aria-pressed': String(!!AV.rec), text: AV.rec ? '錄音中…按這裡停止' : '用麥克風錄音', onclick: avatarRecord }));
-  el.append(h('button', {
-    class: 'btn wide', disabled: AV.busy, text: '選錄音檔', onclick: async () => {
-      const [f] = await pickFiles($('#fileAudio'));
-      if (!f) return;
-      try { await setAvatarAudio(f, AV.text.trim()); avatarPanel(); avatarRefresh(); avatarPlay(); } catch (e) { toast('這個聲音檔讀不了，請換 mp3、m4a 或 wav'); }
-    }
-  }));
-  el.append(h('p', { text: '用錄音時，人像會跟著你的聲音開口；上面有輸入文字的話會當成字幕。' }));
+  if (AV.audio) el.append(h('p', { class: 'av-ok', text: '已經準備好 ' + AV.audio.dur.toFixed(1) + ' 秒的聲音，按畫面下方的「播放」可以預覽。' }));
 
-  el = group(root, 'av.motion', '2　動作', false);
+  el = group(root, 'av.motion', '2　表情與動作', false);
   const redraw = () => { if (!AV.playing) avatarRefresh(); };
   if (AV.rig) {
     el.append(h('h3', { text: '說話的樣子' }));
@@ -580,15 +688,15 @@ function avatarPanel() {
     AV.rig ? h('button', { class: 'btn', 'aria-pressed': String(AV.brows), text: '挑眉', onclick: () => { AV.brows = !AV.brows; avatarPanel(); } })
       : h('button', { class: 'btn', 'aria-pressed': String(AV.sway), text: '頭部輕微擺動', onclick: () => { AV.sway = !AV.sway; avatarPanel(); avatarRefresh(); } }),
     h('button', { class: 'btn', 'aria-pressed': String(AV.caps), text: '顯示字幕', onclick: () => { AV.caps = !AV.caps; avatarPanel(); avatarRefresh(); } })));
-  if (AV.rig) el.append(h('p', { text: '頭會緩慢地轉動、歪頭，說到語氣加重的地方會點一下頭、挑一下眉。肩膀和背景不會跟著動。' }));
+  if (AV.rig) el.append(h('p', { text: '嘴型會照聲音變化：「啊」張大、「衣」嘴角往兩邊拉、「嗚」嘟起來。說到語氣加重或聲音拉高的地方會點頭、挑眉。肩膀和背景不會動。' }));
 
   el = group(root, 'av.aspect', '3　畫面比例', false);
   chips(el, AV_ASPECTS, AV.aspect, v => { AV.aspect = v; avatarRefresh(); });
 
-  root.append(h('button', { class: 'btn primary wide', disabled: AV.busy || !AV.audio, text: '匯出成影片（MP4）', onclick: () => avatarExport(false) }));
+  root.append(h('button', { class: 'btn primary wide', disabled: AV.busy || !AV.audio, text: '生成說話影片（MP4）', onclick: () => avatarExport(false) }));
   root.append(h('button', { class: 'btn wide', disabled: AV.busy || !AV.audio, text: '送到「手動剪輯」繼續編輯', onclick: () => avatarExport(true) }));
-  if (!AV.audio) root.append(h('p', { text: '先產生語音，才能預覽和匯出。' }));
-  root.append(h('p', { text: '請只使用你自己的照片，或已經取得本人同意的照片。' }));
+  if (!AV.audio) root.append(h('p', { text: '先在第 1 步準備好聲音，才能預覽和生成影片。' }));
+  root.append(h('p', { text: '照片建議：正面或微側、臉大而清楚、嘴巴和眼睛沒有被遮住、光線平均。請只使用你自己的照片，或已經取得本人同意的照片。' }));
 }
 function initAvatar() {
   $('#avatarEmptyBtn').addEventListener('click', async () => { const [f] = await pickFiles($('#fileImg')); if (f) setAvatarPhoto(f); });

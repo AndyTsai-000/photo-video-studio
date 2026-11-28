@@ -786,3 +786,46 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
   #photo .tools button { padding-top: 3px; padding-bottom: 3px; }
   .tool-sep { padding-top: 4px; font-size: 10px; }
 }
+
+/* v62：首頁「AI 指令修圖」橫條、AI 指令面板 */
+.home-cmd {
+  display: flex; align-items: center; gap: 14px; width: 100%; margin-top: 14px; padding: 14px 18px; cursor: pointer; text-align: left;
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 16px; color: var(--fg); font: inherit;
+  transition: transform .15s, background .15s;
+}
+.home-cmd:hover { background: var(--raised); transform: translateY(-2px); }
+.home-cmd .qi { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.home-cmd svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.home-cmd .hc-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.home-cmd strong { font-size: 17px; }
+.home-cmd small { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.home-cmd .hc-go { flex: none; padding: 7px 16px; border-radius: 999px; background: var(--grad); color: #fff; font-weight: 600; font-size: 14px; }
+@media (max-width: 760px), (max-width: 960px) and (orientation: portrait) {
+  .home-cmd { margin-top: 10px; padding: 11px 12px; gap: 10px; border-radius: 13px; }
+  .home-cmd .qi { width: 38px; height: 38px; }
+  .home-cmd strong { font-size: 15px; }
+  .home-cmd small { font-size: 12px; }
+  .home-cmd .hc-go { padding: 6px 12px; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) { .home-cmd { transition: none; } .home-cmd:hover { transform: none; } }
+.aic-steps { list-style: none; margin: 4px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.aic-step { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.aic-step b { display: block; font-size: 13px; font-weight: 600; }
+.aic-step small { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 1px; overflow-wrap: anywhere; }
+.aic-ico { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--raised); color: var(--muted); }
+.aic-step.ok .aic-ico { background: var(--accent-soft); color: var(--accent); }
+.aic-step.fail .aic-ico { background: rgba(255, 170, 60, .16); color: #ffb35c; }
+.aic-step.run { border-color: var(--accent); }
+.aic-step.run .aic-ico { animation: aicPulse 1s ease-in-out infinite; }
+@keyframes aicPulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .aic-step.run .aic-ico { animation: none; } }
+.aic-ex { display: flex; flex-direction: column; gap: 6px; }
+.aic-ex .btn { justify-content: flex-start; text-align: left; white-space: normal; font-size: 13px; line-height: 1.4; padding: 8px 10px; }
+.av-count { display: block; text-align: right; color: var(--muted); font-size: 11px; margin: -4px 2px 8px; }
+.av-write { display: flex; gap: 8px; margin-bottom: 6px; }
+.av-write .btn { flex: 1; min-width: 0; }
+.av-write select { flex: none; width: 108px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--raised); color: var(--fg); font: inherit; font-size: 13px; }
+.av-ok { color: var(--accent); }
+#avatarPanel .chips.three, #dlgCard .chips.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-cmd { margin: 4px 0 22px; }
+@media (max-width: 760px), (max-width: 960px) and (orientation: portrait) { .home-cmd { margin: 2px 0 16px; } }

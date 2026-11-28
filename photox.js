@@ -8,7 +8,7 @@ const PX_BGS = [['white', '純白'], ['gray', '淺灰'], ['cream', '米色'], ['
 const PX_BG_COL = { white: ['#ffffff', '#ffffff'], gray: ['#f4f4f6', '#e3e3e8'], cream: ['#fbf6ee', '#eadfcd'], pink: ['#fff1f4', '#ffc9d6'], blue: ['#eef5ff', '#c4dbff'], dark: ['#3a3a44', '#16161c'] };
 
 // 遮罩裡主體的範圍（像素座標，跟 src 一樣大）
-function maskBox(mask, W, H) {
+function productBox(mask, W, H) {
   const k = Math.min(1, 600 / Math.max(W, H)), w = Math.max(1, Math.round(W * k)), hh = Math.max(1, Math.round(H * k));
   const c = mk(w, hh), x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(mask, 0, 0, w, hh);
@@ -19,7 +19,7 @@ function maskBox(mask, W, H) {
   return { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
 }
 function renderProduct() {
-  const src = PX.src, mask = PX.mask, box = maskBox(mask, src.width, src.height);
+  const src = PX.src, mask = PX.mask, box = productBox(mask, src.width, src.height);
   if (!box) return null;
   const [a, b] = PX.ratio.split(':').map(Number), L = 2000;
   const W = a >= b ? L : Math.round(L * a / b), H = a >= b ? Math.round(L * b / a) : L;

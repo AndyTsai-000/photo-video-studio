@@ -116,6 +116,25 @@ async function buildRig(img, lm, conns) {
   gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_color; void main() { gl_FragColor = u_color.a > 0.0 ? u_color : texture2D(u_tex, v_uv); }'));
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+  // 口腔：越裡面越暗、靠嘴唇偏紅，下面隱約有舌頭，上面有一排很淡的上排牙齒（照片裡沒有牙齒可以用）
+  const mouth = gl.createProgram();
+  gl.attachShader(mouth, shader(gl.VERTEX_SHADER, 'attribute vec2 a_pos; void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }'));
+  gl.attachShader(mouth, shader(gl.FRAGMENT_SHADER, [
+    'precision mediump float; uniform vec4 u_m; uniform float u_teeth;',
+    'void main() {',
+    '  vec2 p = (gl_FragCoord.xy - u_m.xy) / u_m.zw;',
+    '  float r = length(p);',
+    '  vec3 c = mix(vec3(0.06, 0.015, 0.025), vec3(0.30, 0.09, 0.10), smoothstep(0.3, 1.15, r));',
+    '  float tg = smoothstep(-0.15, -0.8, p.y) * (1.0 - smoothstep(0.45, 0.95, abs(p.x)));',
+    '  c = mix(c, vec3(0.52, 0.20, 0.22), tg * 0.7);',
+    '  float edge = 1.0 - u_teeth;',
+    '  float tt = smoothstep(edge - 0.3, edge + 0.12, p.y) * (1.0 - smoothstep(0.25, 0.68, abs(p.x))) * (1.0 - smoothstep(0.78, 1.0, p.y) * 0.55) * step(0.02, u_teeth);',
+    '  c = mix(c, vec3(0.70, 0.65, 0.60) * (0.85 - 0.25 * abs(p.x)), tt * 0.6);',
+    '  gl_FragColor = vec4(c, 1.0);',
+    '}'].join(' ')));
+  gl.linkProgram(mouth);
+  const mouthOk = gl.getProgramParameter(mouth, gl.LINK_STATUS);
+  gl.useProgram(prog);
   gl.useProgram(prog);
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -132,7 +151,7 @@ async function buildRig(img, lm, conns) {
   return {
     W, H, P, N, NF, tri, cx, cy, cz, mw, chinY, lipMid, closed, size: Math.abs(P[454].x - P[234].x),
     wJaw, wUp, wCL, wCR, wBrow, wCheek, pos: new Float32Array(N * 2), cur: new Float32Array(N * 2),
-    seamUp, seamLo, cv, gl, prog, posBuf, uvBuf, idxBuf, extraBuf, aPos, aUv, uColor: gl.getUniformLocation(prog, 'u_color'), nTri: tri.length
+    seamUp, seamLo, cv, gl, prog, mouth: mouthOk ? mouth : null, mPos: mouthOk ? gl.getAttribLocation(mouth, 'a_pos') : 0, uM: mouthOk ? gl.getUniformLocation(mouth, 'u_m') : null, uTeeth: mouthOk ? gl.getUniformLocation(mouth, 'u_teeth') : null, posBuf, uvBuf, idxBuf, extraBuf, aPos, aUv, uColor: gl.getUniformLocation(prog, 'u_color'), nTri: tri.length
   };
 }
 // 依姿勢算出每個頂點的位置並畫出來，回傳畫好的畫布。
@@ -144,8 +163,11 @@ function rigRender(r, pose) {
   for (let i = 0; i < NF; i++) {
     const p = P[i];
     let x = p.x, y = p.y;
-    y += pose.jaw * r.wJaw[i] - pose.jaw * 0.14 * r.wUp[i];
-    x += (r.wCR[i] - r.wCL[i]) * (pose.wide * mw * 0.07 + pose.smile * mw * 0.05);
+    // 上唇：張嘴時微微往上，ㄧ、ㄝ這類扁嘴的音再多抬一點（露出一點上排牙齒的位置）
+    y += pose.jaw * r.wJaw[i] - pose.jaw * (0.14 + (pose.upper || 0) * 0.25) * r.wUp[i];
+    // 嘴角：往外拉（扁嘴）或往中間收（嘟嘴，收得比拉得多一點才看得出來）
+    const wd = pose.wide >= 0 ? pose.wide * 0.07 : pose.wide * 0.1;
+    x += (r.wCR[i] - r.wCL[i]) * (wd * mw + pose.smile * mw * 0.05);
     y -= (r.wCR[i] + r.wCL[i]) * pose.smile * mw * 0.07 + r.wCheek[i] * pose.smile * mw * 0.018;
     y -= r.wBrow[i] * pose.brow * r.size * 0.03;
     cur[i * 2] = x; cur[i * 2 + 1] = y;
@@ -193,8 +215,30 @@ function rigRender(r, pose) {
   const ring = [], su = r.seamUp, sl = r.seamLo;
   for (const i of su) ring.push(cur[i * 2], cur[i * 2 + 1]);
   for (let k = sl.length - 2; k > 0; k--) ring.push(cur[sl[k] * 2], cur[sl[k] * 2 + 1]);
-  solid(ring, [0.13, 0.04, 0.05]);
-  // 照片裡嘴巴閉著時沒有牙齒可以用。試過自己畫一排牙齒，看起來像兩顆白點、很假，所以只留深色的口腔
+  if (r.mouth) {
+    // 口腔的中心和大小（換成 gl_FragCoord 的座標：原點在左下）
+    let mx = 0, top = 0, bot = 0;
+    const n = su.length, mid = n >> 1;
+    for (const i of su) mx += cur[i * 2];
+    mx /= n;
+    for (let k = mid - 1; k <= mid + 1; k++) { top += cur[su[k] * 2 + 1]; bot += cur[sl[k] * 2 + 1]; }
+    top /= 3; bot /= 3;
+    const hh = Math.max(1, (bot - top) / 2), hw = Math.max(2, Math.abs(cur[su[n - 1] * 2] - cur[su[0] * 2]) / 2);
+    // 上排牙齒露出的高度約是嘴寬的 7%；嘴巴只開一條縫時不畫（那時看起來會像一條灰線）
+    const teeth = hh > mw * 0.05 ? clamp(mw * 0.075 / hh, 0, 0.6) : 0;
+    const n2 = ring.length / 2, data = new Float32Array((n2 + 2) * 2);
+    let cx = 0, cy = 0;
+    for (let i = 0; i < n2; i++) { cx += ring[i * 2]; cy += ring[i * 2 + 1]; }
+    toClip(cx / n2, cy / n2, data, 0);
+    for (let i = 0; i <= n2; i++) toClip(ring[(i % n2) * 2], ring[(i % n2) * 2 + 1], data, (i + 1) * 2);
+    gl.useProgram(r.mouth);
+    gl.bindBuffer(gl.ARRAY_BUFFER, r.extraBuf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(r.mPos); gl.vertexAttribPointer(r.mPos, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform4f(r.uM, mx, r.H - (top + bot) / 2, hw, hh);
+    gl.uniform1f(r.uTeeth, teeth);
+    gl.drawArrays(gl.TRIANGLE_FAN, 0, n2 + 2);
+    gl.useProgram(r.prog);
+  } else solid(ring, [0.13, 0.04, 0.05]);
   gl.uniform4f(r.uColor, 0, 0, 0, 0);
   gl.bindBuffer(gl.ARRAY_BUFFER, r.posBuf); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
   gl.enableVertexAttribArray(r.aPos); gl.vertexAttribPointer(r.aPos, 2, gl.FLOAT, false, 0, 0);

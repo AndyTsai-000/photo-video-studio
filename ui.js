@@ -45,6 +45,7 @@ function runQuick(mode, k) {
   toast(k === 'over' ? '先加入主要的影片' : '先選要處理的影片', 3000);
   openForMode();
 }
+{ const b = $('#homeCmd'); if (b) b.addEventListener('click', () => runQuick('photo', 'aicmd')); }
 (function buildQuick() {
   const box = $('#quickGrid');
   if (!box) return;
