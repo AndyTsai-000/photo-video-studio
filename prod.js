@@ -8,8 +8,30 @@ const PROD_MODES = [['none', '不要'], ['float', '浮起（乾淨背景）'], [
 const PROD_CLIP_MODES = PROD_MODES.concat([['extend', '伸縮拉開']]);
 
 // 伸縮拉開：找一條從中間分開的線，右半邊往外滑，中間用分開處的桌面延伸；右半邊原本的位置用 AI 補成背景
+// 家具最寬的那一排（通常是桌面）：回傳 {y, L, R}（去背圖裡的座標），用來把兩張照片的桌子對齊
+function prodTopRun(P) {
+  if (P.run) return P.run;
+  const cut = P.cut, k = Math.min(1, 500 / Math.max(cut.width, cut.height)), w = Math.max(4, Math.round(cut.width * k)), h = Math.max(4, Math.round(cut.height * k));
+  const sm = mk(w, h), g = sm.getContext('2d', { willReadFrequently: true }); g.drawImage(cut, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, rows = [];
+  for (let y = 0; y < h; y++) {
+    let best = [0, 0, 0], run = 0, st = 0;
+    for (let x = 0; x <= w; x++) {
+      const on = x < w && d[(y * w + x) * 4 + 3] > 128;
+      if (on) { if (!run) st = x; run++; } else if (run) { if (run > best[0]) best = [run, st, x - 1]; run = 0; }
+    }
+    rows.push(best);
+  }
+  const mx = Math.max(...rows.map(r => r[0]));
+  let yi = rows.findIndex(r => r[0] >= mx * 0.97);
+  const ys = []; for (let y = yi; y < h && rows[y][0] >= mx * 0.97; y++) ys.push(y);
+  const r = rows[ys[ys.length >> 1]];
+  P.run = { y: ys[ys.length >> 1] / k, L: r[1] / k, R: (r[2] + 1) / k };
+  return P.run;
+}
 async function prodPrepareExtend(c) {
-  if (c.extData) return c.extData;
+  const dir = c.extDir === 'left' ? 'left' : 'right';
+  if (c.extData && c.extData.dir === dir) return c.extData;
   const P = await prodPrepare(c);
   if (!P) return null;
   const cut = P.cut, bw = cut.width, bh = cut.height;
@@ -97,13 +119,14 @@ async function prodPrepareExtend(c) {
     return o;
   };
   const leftCut = part(0, seam, L2, R2), rightCut = part(seam, bw - seam, R2, L2);
-  // 右半邊原本的位置補成背景
+  // 要移動的那一半（往右拉＝右半邊、往左拉＝左半邊）原本的位置補成背景
+  const mov = dir === 'left' ? leftCut : rightCut;
   const W = c.el.width, H = c.el.height, mark = mk(W, H);
   const mg = mark.getContext('2d');
-  mg.drawImage(rightCut, P.box.x, P.box.y);
+  mg.drawImage(mov, P.box.x, P.box.y);
   // 桌面上的東西（花、擺飾）周圍多補一圈：去背時被當成雜點的細枝末端也一起補掉，不會留在牆上
   const oc = mk(bw, bh), og = oc.getContext('2d');
-  og.drawImage(rightCut, 0, 0); og.globalCompositeOperation = 'destination-in';
+  og.drawImage(mov, 0, 0); og.globalCompositeOperation = 'destination-in';
   og.beginPath(); og.moveTo(0, 0); og.lineTo(bw, 0); og.lineTo(bw, (line(sw) - 3) / k); og.lineTo(0, (line(0) - 3) / k); og.closePath(); og.fill();
   const rr = Math.max(4, bw * 0.025);
   for (let a = 0; a < 16; a++) mg.drawImage(oc, P.box.x + Math.cos(a / 8 * Math.PI) * rr, P.box.y + Math.sin(a / 8 * Math.PI) * rr);
@@ -112,28 +135,61 @@ async function prodPrepareExtend(c) {
   // 背景縮到 2400 像素以內：每一格都要畫，原圖太大匯出會很慢
   let pl = plate || c.el; const pk = Math.min(1, 2400 / Math.max(W, H));
   if (pk < 1) { const q = mk(Math.round(W * pk), Math.round(H * pk)), qx = q.getContext('2d'); qx.imageSmoothingQuality = 'high'; qx.drawImage(pl, 0, 0, q.width, q.height); pl = q; }
-  c.extData = { seam, slope, leftCut, rightCut, plate: pl, maxD: (P.box.w / 1.08) * 0.3 };
+  prodTopRun(P);
+  c.extData = { dir, seam, slope, leftCut, rightCut, plate: pl, maxD: (P.box.w / 1.08) * 0.3 };
   return c.extData;
+}
+// 伸縮拉開這一段在某個進度的取景：{s, ox, oy}（照片縮放倍率與左上角位置）
+function prodExtView(c, prog, W, H) {
+  const P = c.prodData, X = c.extData, sw = c.el.width, sh = c.el.height, left = X.dir === 'left';
+  const rw = P.box.w + X.maxD + P.box.w * 0.3, rh = P.box.h * 1.7, cxr = P.box.x + (P.box.w + X.maxD) / 2 - (left ? X.maxD : 0), cyr = P.box.y + P.box.h * 0.45;
+  const cover = Math.max(W / sw, H / sh), contain = Math.min(W / sw, H / sh);
+  const s = clamp(Math.min(W / rw, H / rh), contain, cover * 1.6) * (1 + 0.03 * prog);
+  const ox = sw * s >= W ? clamp(W / 2 - cxr * s, W - sw * s, 0) : (W - sw * s) / 2, oy = sh * s >= H ? clamp(H / 2 - cyr * s, H - sh * s, 0) : (H - sh * s) / 2;
+  return { s, ox, oy };
+}
+// 接在拉開動畫後面的實拍（展開的照片）：一開始放大、移位，讓它的桌面剛好疊在拉開後的桌面上，
+// 淡化過來時桌子不會跳；淡化完再慢慢退回這張照片正常的取景
+function prodDrawMatch(ctx, c, local, W, H, css, f) {
+  const o = c.matchFrom, P = c.prodData, sw = c.el.width, sh = c.el.height;
+  const cover = Math.max(W / sw, H / sh), contain = Math.min(W / sw, H / sh), ns = (c.fit === 'cover' ? cover : contain) * (c.zoom || 1);
+  let s = ns, ox = (W - sw * ns) / 2, oy = (H - sh * ns) / 2;
+  if (o && o.extData && o.prodData && V.clips.includes(o)) {
+    const X = o.extData, Po = o.prodData, v0 = prodExtView(o, 1, W, H), rc = prodTopRun(Po), ro = prodTopRun(P), left = X.dir === 'left';
+    const L0 = Po.box.x + rc.L - (left ? X.maxD : 0), R0 = Po.box.x + rc.R + (left ? 0 : X.maxD);
+    const XL = v0.ox + L0 * v0.s, XR = v0.ox + R0 * v0.s, Y0 = v0.oy + (Po.box.y + rc.y) * v0.s;
+    const ms = (XR - XL) / Math.max(1, ro.R - ro.L), mox = XL - (P.box.x + ro.L) * ms, moy = Y0 - (P.box.y + ro.y) * ms;
+    const T = c.transDur || TRANS_DUR, v = clamp((local - T) / 1.6, 0, 1), e = v * v * (3 - 2 * v);
+    s = ms + (ns - ms) * e; ox = mox + (ox - mox) * e; oy = moy + (oy - moy) * e;
+  }
+  const iw = sw * s, ih = sh * s;
+  if (ox > 0.5 || oy > 0.5 || ox + iw < W - 0.5 || oy + ih < H - 0.5) { const bs = cover * 1.1; ctx.filter = css; ctx.drawImage(P.blur, W / 2 - sw * bs / 2, H / 2 - sh * bs / 2, sw * bs, sh * bs); ctx.filter = 'none'; ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(0, 0, W, H); }
+  ctx.filter = css; ctx.drawImage(c.el, ox, oy, iw, ih); ctx.filter = 'none';
+  if (f && f.overlay) { ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = f.overlay; ctx.fillRect(ox, oy, iw, ih); ctx.restore(); }
 }
 function prodDrawExtend(ctx, c, local, W, H, css) {
   const P = c.prodData, X = c.extData, src = X.plate, sw = c.el.width, sh = c.el.height, d = clipDur(c), prog = d > 0 ? clamp(local / d, 0, 1) : 0;
+  const left = X.dir === 'left', cover = Math.max(W / sw, H / sh);
   // 前 12% 停住讓人看清楚收合的樣子，接著慢慢拉開，最後停住
   const u = clamp((prog - 0.12) / 0.6, 0, 1), D = X.maxD * (u * u * (3 - 2 * u));
-  // 取景：拉開後整張家具都要在畫面裡
-  const rw = P.box.w + X.maxD + P.box.w * 0.3, rh = P.box.h * 1.7, cxr = P.box.x + (P.box.w + X.maxD) / 2, cyr = P.box.y + P.box.h * 0.45;
-  const cover = Math.max(W / sw, H / sh), contain = Math.min(W / sw, H / sh);
-  const s = clamp(Math.min(W / rw, H / rh), contain, cover * 1.6) * (1 + 0.03 * prog);
+  const { s, ox, oy } = prodExtView(c, prog, W, H);
   const iw = sw * s, ih = sh * s;
-  const ox = iw >= W ? clamp(W / 2 - cxr * s, W - iw, 0) : (W - iw) / 2, oy = ih >= H ? clamp(H / 2 - cyr * s, H - ih, 0) : (H - ih) / 2;
-  if (iw < W || ih < H) { const bs = cover * 1.05; ctx.filter = css; ctx.drawImage(P.blur, W / 2 - sw * bs / 2, H / 2 - sh * bs / 2, sw * bs, sh * bs); ctx.filter = 'none'; ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(0, 0, W, H); }
+  if (ox > 0.5 || oy > 0.5 || ox + iw < W - 0.5 || oy + ih < H - 0.5) { const bs = cover * 1.05; ctx.filter = css; ctx.drawImage(P.blur, W / 2 - sw * bs / 2, H / 2 - sh * bs / 2, sw * bs, sh * bs); ctx.filter = 'none'; ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(0, 0, W, H); }
   ctx.filter = css;
   ctx.drawImage(src, ox, oy, iw, ih);
   const cut = P.cut, bw = cut.width, bh = cut.height, sm = X.seam, tx = ox + P.box.x * s, ty = oy + P.box.y * s;
   const sl = X.slope || 0;
-  ctx.drawImage(X.leftCut, tx, ty, bw * s, bh * s);
-  // 中間延伸出來的桌面：分開處那一直條沿著家具的方向斜斜地拉寬
-  if (D > 0.5) { ctx.save(); ctx.translate(tx + sm * s, ty); ctx.transform(1, sl, 0, 1, 0, 0); ctx.drawImage(X.leftCut, sm - 1, 0, 1, bh, -1, 0, D * s + 2, bh * s); ctx.restore(); }
-  ctx.drawImage(X.rightCut, tx + D * s, ty + D * sl * s, bw * s, bh * s);
+  if (left) {
+    // 往左拉：右半邊不動，左半邊沿著家具的方向往左上／左下滑出去
+    ctx.drawImage(X.rightCut, tx, ty, bw * s, bh * s);
+    if (D > 0.5) { ctx.save(); ctx.translate(tx + sm * s, ty); ctx.transform(1, sl, 0, 1, 0, 0); ctx.drawImage(X.leftCut, sm - 1, 0, 1, bh, -D * s - 1, 0, D * s + 2, bh * s); ctx.restore(); }
+    ctx.drawImage(X.leftCut, tx - D * s, ty - D * sl * s, bw * s, bh * s);
+  } else {
+    ctx.drawImage(X.leftCut, tx, ty, bw * s, bh * s);
+    // 中間延伸出來的桌面：分開處那一直條沿著家具的方向斜斜地拉寬
+    if (D > 0.5) { ctx.save(); ctx.translate(tx + sm * s, ty); ctx.transform(1, sl, 0, 1, 0, 0); ctx.drawImage(X.leftCut, sm - 1, 0, 1, bh, -1, 0, D * s + 2, bh * s); ctx.restore(); }
+    ctx.drawImage(X.rightCut, tx + D * s, ty + D * sl * s, bw * s, bh * s);
+  }
   ctx.filter = 'none';
 }
 
@@ -230,6 +286,7 @@ function prodDraw(ctx, c, local, W, H, f) {
   const P = c.prodData, src = c.el, sw = src.width, sh = src.height, d = clipDur(c), prog = d > 0 ? clamp(local / d, 0, 1) : 0;
   const css = HAS_FILTER && f.css ? f.css : 'none';
   if (c.prod === 'extend') { if (c.extData) prodDrawExtend(ctx, c, local, W, H, css); else ctx.drawImage(src, 0, 0, W, H); return; }
+  if (c.prod === 'match') { prodDrawMatch(ctx, c, local, W, H, css, f); return; }
   if (c.prod === 'float') {
     // 背景：商品同色系的淡色漸層
     const sat = Math.min(30, 8 + P.sat * 40), g = ctx.createRadialGradient(W / 2, H * 0.42, Math.min(W, H) * 0.1, W / 2, H * 0.5, Math.hypot(W, H) * 0.62);
@@ -290,6 +347,14 @@ async function prodApply(clips, mode) {
 function prodClipPanel(root, clip) {
   if (clip.kind !== 'image') return;
   const el = group(root, 'clip.prod', '商品動態');
+  if (clip.prod === 'extend') {
+    el.append(h('h3', { text: '從哪一邊拉出來' }));
+    chips(el, [['right', '往右拉'], ['left', '往左拉']], clip.extDir === 'left' ? 'left' : 'right', async v => {
+      clip.extDir = v;
+      try { await prodPrepareExtend(clip); } catch (e) { aiErrorToast(e); } finally { aiStatus(null); }
+      vCommit(); drawFrame();
+    });
+  }
   chips(el, PROD_CLIP_MODES, clip.prod || 'none', async v => {
     if (v !== 'none' && (!clip.prodData || (v === 'extend' && !clip.extData))) {
       try { if (!(await (v === 'extend' ? prodPrepareExtend(clip) : prodPrepare(clip)))) { toast('找不到商品主體，這張照片沒辦法做商品動態'); vPanel(); return; } }
@@ -298,7 +363,7 @@ function prodClipPanel(root, clip) {
     }
     clip.prod = v === 'none' ? null : v;
     if (clip.prod) clip.kb = 'none';
-    if (clip.prod === 'extend' && clip.out < 4.5) clip.out = 4.5;
+    if (clip.prod === 'extend' && clip.out < 5.5) clip.out = 5.5;
     vCommit(); drawFrame();
   });
   el.append(h('p', { class: 'hint', text: '把商品去背後做出浮起、景深移動和光澤掃過的效果，讓靜態的商品照動起來。「伸縮拉開」用在伸縮桌這類家具：選收合時的照片，會做出從中間拉開變長的動畫。' }));

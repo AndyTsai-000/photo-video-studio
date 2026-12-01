@@ -216,8 +216,11 @@ async function runAutoEdit() {
       if (!closed) closed = imgs[0];
       if (!open && imgs.length === 2) open = imgs.find(c => c !== closed);
       let P = null;
+      closed.extDir = ex.dir === 'left' ? 'left' : 'right';
       aiStatus('正在找出家具、補背景，準備拉開的動畫…（第一次要下載 AI 模型）', 0.3);
       try { P = await prodPrepareExtend(closed); } catch (e) { if (e.message === 'cancelled') throw e; P = null; }
+      // 展開的實拍也找出家具：拉開後鏡頭移到跟它一樣的位置，淡化過去才會連貫
+      if (P && open) { aiStatus('正在對齊展開後的照片…', 0.6); try { await prodPrepare(open); } catch (e) { if (e.message === 'cancelled') throw e; } }
       aiStatus(null);
       if (!P) toast('照片裡找不到明顯的家具，做不出拉開的動畫', 5000);
       else {
@@ -225,8 +228,8 @@ async function runAutoEdit() {
         const rest = out.filter(c => c !== closed && c !== open);
         out.length = 0; out.push(closed); if (open) out.push(open); out.push(...rest);
         out.forEach((c, i) => { c.trans = tr[i]; });
-        closed.prod = 'extend'; closed.kb = 'none'; closed.fit = 'cover'; closed.out = Math.max(closed.out, 4.5);
-        if (open) { open.trans = 'fade'; open.out = Math.max(open.out, 3); open.kb = 'in'; }
+        closed.prod = 'extend'; closed.kb = 'none'; closed.fit = 'cover'; closed.out = Math.max(closed.out, 5);
+        if (open) { open.trans = 'fade'; open.transDur = 1.2; open.out = Math.max(open.out, 4.5); open.kb = 'none'; if (open.prodData) { open.prod = 'match'; open.matchFrom = closed; } }
       }
     }
     V.clips = out;
@@ -430,6 +433,9 @@ function autoParseCmd(t) {
       if (/未|沒|收合|收起|之?前|原本|還沒|短/.test(part) && !/後/.test(part)) ex.closed = n;
       else if (/後|拉開|展開|拉出|打開|長/.test(part)) ex.open = n;
     }
+    // 拉的方向：「從左邊拉出來」「往左拉」
+    if (/左(邊|側|方|半)?.{0,4}(拉|伸|延|展|抽|長)|往左|向左/.test(t)) ex.dir = 'left';
+    else if (/右(邊|側|方|半)?.{0,4}(拉|伸|延|展|抽|長)|往右|向右/.test(t)) ex.dir = 'right';
     r.extend = ex;
     if (r.prod && r.prod !== 'none') delete r.prod;
   }
@@ -523,7 +529,7 @@ async function autoAskClaude(text, sample) {
     '"kb":"in|out|none（鏡頭慢慢放大／拉遠／不動）","title":"片頭字（使用者有要求或很適合才填，12 字內）","ending":"片尾字",' +
     '"music":{"style":"pop|lofi|cinema|edm|acoustic|piano|corporate|hiphop|jazz|chinese|kids|rock","mood":"happy|warm|chill|touch|epic|mystery|sad"} 或 "none"（使用者說不要音樂）或 null（沒提到）,' +
     '"product":"none|float|depth|shine（素材是商品照、或使用者要商品動起來時用：float 去背浮在乾淨背景上、depth 背景模糊分層移動、shine 只加光澤掃過；不是商品就填 none）",' +
-    '"extend":{"closed":收合（未伸縮）那張的編號,"open":展開（伸縮後）那張的編號} 或 null（只有使用者要伸縮家具拉開／展開的動畫才填；請看照片判斷哪張是收合的：桌面比較短、看不到滑軌的是收合）,' +
+    '"extend":{"closed":收合（未伸縮）那張的編號,"open":展開（伸縮後）那張的編號,"dir":"left|right（從哪一邊拉出來，看使用者說的或展開照片裡多出來的是哪一邊）"} 或 null（只有使用者要伸縮家具拉開／展開的動畫才填；請看照片判斷哪張是收合的：桌面比較短、看不到滑軌的是收合）,' +
     '"audio":"keep|low|mute","captions":true|false,"summary":"用一句台灣繁體中文說明你怎麼安排"}\n使用者沒提到的就照素材內容判斷最適合的；標題用台灣繁體中文，不要編造價格或事實。';
   const r = await sample.json(prompt, { images: imgs.filter(Boolean) });
   if (!r || typeof r !== 'object') throw new Error('bad');
@@ -543,7 +549,7 @@ async function autoAskClaude(text, sample) {
   else if (r.music && typeof r.music === 'object' && SONG_STYLES[r.music.style]) out.music = { style: r.music.style, mood: SONG_MOODS.some(m => m[0] === r.music.mood) ? r.music.mood : 'auto' };
   out.audio = pick(r.audio, ['keep', 'low', 'mute']);
   out.prod = pick(r.product, ['none', 'float', 'depth', 'shine']);
-  if (r.extend && typeof r.extend === 'object') { const ix = v => (Number.isFinite(+v) && +v >= 1 && +v <= AU.items.length ? Math.round(+v) - 1 : undefined); out.extend = { closed: ix(r.extend.closed), open: ix(r.extend.open) }; delete out.prod; }
+  if (r.extend && typeof r.extend === 'object') { const ix = v => (Number.isFinite(+v) && +v >= 1 && +v <= AU.items.length ? Math.round(+v) - 1 : undefined); out.extend = { closed: ix(r.extend.closed), open: ix(r.extend.open), dir: r.extend.dir === 'left' ? 'left' : r.extend.dir === 'right' ? 'right' : undefined }; delete out.prod; }
   if (typeof r.captions === 'boolean') out.captions = r.captions;
   out.summary = typeof r.summary === 'string' ? r.summary.slice(0, 120) : '';
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
@@ -569,7 +575,7 @@ function autoApplyCmd(r) {
   else if (r.music && (!AU.music || (AU.musicMeta && /^AI 配樂/.test(AU.musicMeta.title || '')))) { AU.music = null; AU.musicMeta = null; AU.songReq = r.music; bits.push('AI 作一首' + SONG_STYLES[r.music.style].name + '配樂'); }
   if (r.audio) { AU.audio = r.audio; if (r.audio === 'mute') bits.push('影片靜音'); }
   if (r.prod) { AU.prod = r.prod; if (r.prod !== 'none') bits.push('商品動態「' + PROD_MODES.find(m => m[0] === r.prod)[1] + '」'); }
-  if (r.extend) { AU.extend = r.extend; if (AU.prod !== 'none' && !r.prod) AU.prod = 'none'; bits.push('伸縮家具拉開的動畫' + (r.extend.closed != null ? '（第 ' + (r.extend.closed + 1) + ' 張是收合的）' : '')); }
+  if (r.extend) { AU.extend = r.extend; if (AU.prod !== 'none' && !r.prod) AU.prod = 'none'; bits.push('伸縮家具' + (r.extend.dir === 'left' ? '從左邊' : '') + '拉開的動畫' + (r.extend.closed != null ? '（第 ' + (r.extend.closed + 1) + ' 張是收合的）' : '')); }
   if (r.captions != null) AU.captions = r.captions;
   return bits.join('、');
 }

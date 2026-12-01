@@ -159,7 +159,7 @@ function drawFrame() {
   vctx.fillRect(0, 0, W, H);
   if (c) {
     // 轉場：播放到新片段時，用上一段的最後一格和新片段做過場
-    const T = Math.min(TRANS_DUR, clipDur(c) / 2);
+    const T = Math.min(c.transDur || TRANS_DUR, clipDur(c) / 2);   // 個別片段可以有比較長的轉場（伸縮家具接實拍）
     const tr = c.trans && c.trans !== 'none' && V.prevFrame && V.prevFor === c.id && L.local < T ? c.trans : null;
     if (!tr) drawClip(vctx, c, L.local, W, H);
     else {
@@ -797,6 +797,8 @@ function vPanel() {
   const root = $('#videoPanel');
   let el = root;
   el.replaceChildren();
+  // 智能剪輯剪出來的影片：隨時可以回到上一步的設定（素材、指令、風格都還在）再改
+  if (typeof AU !== 'undefined' && AU.made && AU.items.length) root.append(h('button', { class: 'btn wide', id: 'backToAuto', text: '← 回到智能剪輯設定，再改一次', onclick: () => { pause(); setMode('auto'); toast('素材、指令和設定都還在，改好後再按「開始智能剪輯」。重新剪會取代現在這支影片。', 6000); } }));
   const clip = V.clips.find(c => c.id === V.sel), text = V.texts.find(t => t.id === V.selText);
   const refresh = () => { rebuildTL(); drawFrame(); };
   if (!clip && !text && V.selOver && overlayPanel(root)) return;
