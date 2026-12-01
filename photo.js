@@ -84,7 +84,7 @@ resetAdj();
 // ── 歷史紀錄。base 與 paint 一律「寫入前先複製」，所以快照只要留參照 ──
 function snapshot() {
   return {
-    base: P.base, paint: P.paint, objects: P.objects.map(o => ({ ...o })),
+    base: P.base, orig: P.orig, paint: P.paint, objects: P.objects.map(o => ({ ...o })),
     adj: { ...P.adj }, preset: P.preset, presetAmt: P.presetAmt, beauty: { ...P.beauty }, frame: { ...P.frame },
     cut: P.cut ? { ...P.cut, bg: { ...P.cut.bg } } : null,
     hsl: JSON.parse(JSON.stringify(P.hsl)), fx: { ...P.fx },
@@ -92,7 +92,7 @@ function snapshot() {
   };
 }
 function restore(s) {
-  P.base = s.base; P.paint = s.paint; P.objects = s.objects.map(o => ({ ...o }));
+  P.base = s.base; if (s.orig) P.orig = s.orig; P.paint = s.paint; P.objects = s.objects.map(o => ({ ...o }));
   P.adj = { ...s.adj }; P.preset = s.preset; P.presetAmt = s.presetAmt; P.beauty = { ...s.beauty }; P.frame = { ...s.frame };
   P.cut = s.cut ? { ...s.cut, bg: { ...s.cut.bg } } : null; P.mark = null;
   P.hsl = JSON.parse(JSON.stringify(s.hsl || {})); P.fx = { ...(s.fx || { type: 'none', amt: 60 }) };
@@ -134,6 +134,7 @@ function setPhotoImage(src) {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(src, 0, 0, base.width, base.height);
   P.base = base;
+  P.orig = cloneCanvas(base);   // 「按住看原圖」用：清除、美體、換天空等會直接改 P.base，所以另外留一份剛打開時的樣子
   P.paint = mk(base.width, base.height);
   P.objects = []; P.sel = null;
   resetAdj(); P.preset = 'none'; P.presetAmt = 100;
@@ -666,7 +667,8 @@ function renderPhoto(target, maxSide, opts) {
 
   let wc = mk(iw, ih), wx = wc.getContext('2d');
   wx.imageSmoothingQuality = 'high';
-  wx.drawImage(P.base, 0, 0, iw, ih);
+  const rawSrc = opts.raw && P.orig && Math.abs(P.orig.width / P.orig.height - P.base.width / P.base.height) < 0.02 ? P.orig : P.base;
+  wx.drawImage(rawSrc, 0, 0, iw, ih);
   if (!opts.raw) {
     if (typeof proPass === 'function') { wc = proPass(wc, s); wx = wc.getContext('2d'); }
     beautyPass(wc);
@@ -742,7 +744,8 @@ function requestRender() {
     renderQueued = false;
     if (!P.base) return;
     // 放大檢視時預覽也算細一點，才看得清楚細節
-    renderPhoto(PV, Math.min(2400, PREVIEW_MAX * P.zoom), { raw: P.compare });
+    if (P.compare && P.orig) showOrig(PV, Math.min(2400, PREVIEW_MAX * P.zoom));
+    else renderPhoto(PV, Math.min(2400, PREVIEW_MAX * P.zoom), { raw: P.compare });
     fit(PV, P.zoom);
     $('#photoInfo').textContent = P.base.width + ' × ' + P.base.height + ' 像素';
   });
@@ -752,6 +755,8 @@ function requestRender() {
 function transformAll(nw, nh, draw, mapPoint, rotDelta) {
   pushHistory();
   const apply = src => { const c = mk(nw, nh), x = c.getContext('2d'); draw(x); x.drawImage(src, 0, 0); return c; };
+  // 原圖也跟著裁切、旋轉（尺寸跟目前不同，例如放大過，就先縮放到一樣大）
+  if (P.orig) { const ob = origSized(); P.orig = ob ? apply(ob) : null; }
   P.base = apply(P.base);
   P.paint = apply(P.paint);
   if (P.cut) {
@@ -1143,9 +1148,33 @@ PV.addEventListener('pointercancel', endDrag);
 PV.addEventListener('pointerleave', () => { $('#brushRing').hidden = true; });
 
 const cmp = $('#compareBtn');
-const setCompare = on => { if (P.compare !== on) { P.compare = on; requestRender(); } };
-cmp.addEventListener('pointerdown', () => setCompare(true));
-['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cmp.addEventListener(ev, () => setCompare(false)));
+const setCompare = on => { if (P.compare !== on) { P.compare = on; cmp.classList.toggle('on', on); requestRender(); } };
+// 手指按住：抓住這個觸控點（手指稍微移出按鈕也不會中斷），並擋掉長按選單、選取文字
+cmp.addEventListener('pointerdown', e => { e.preventDefault(); try { cmp.setPointerCapture(e.pointerId); } catch (err) { /* 略過 */ } setCompare(true); });
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => cmp.addEventListener(ev, () => setCompare(false)));
+cmp.addEventListener('contextmenu', e => e.preventDefault());
+cmp.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+// 鍵盤：按住空白鍵或 Enter 也能看
+cmp.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setCompare(true); } });
+cmp.addEventListener('keyup', () => setCompare(false));
+cmp.addEventListener('blur', () => setCompare(false));
+// 原圖縮放到跟目前照片一樣大（放大、AI 修復會改變尺寸）；比例不同就沒辦法跟著裁切
+function origSized() {
+  const o = P.orig;
+  if (!o) return null;
+  if (o.width === P.base.width && o.height === P.base.height) return o;
+  if (Math.abs(o.width / o.height - P.base.width / P.base.height) > 0.02) return null;
+  const c = mk(P.base.width, P.base.height), x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high'; x.drawImage(o, 0, 0, c.width, c.height);
+  return c;
+}
+// 預覽畫面換成剛打開時的照片（不加任何調整、文字、貼圖）
+function showOrig(target, maxSide) {
+  const o = P.orig, s = Math.min(1, maxSide / Math.max(o.width, o.height)), W = Math.round(o.width * s), H = Math.round(o.height * s);
+  if (target.width !== W || target.height !== H) { target.width = W; target.height = H; }
+  const x = target.getContext('2d');
+  x.clearRect(0, 0, W, H); x.imageSmoothingQuality = 'high'; x.drawImage(o, 0, 0, W, H);
+}
 
 // ── 右側設定面板 ──
 function addObject(o) {
