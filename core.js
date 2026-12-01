@@ -177,6 +177,10 @@ async function fileToCanvas(file, maxSide) {
   try {
     src = await createImageBitmap(file, { imageOrientation: 'from-image' });
   } catch (e) {
+    // iPhone 的 HEIC：Chrome、Edge 讀不了，改用轉檔功能的解碼器
+    if (typeof isHeicFile === 'function' && isHeicFile(file)) { try { src = await heicToBitmap(file); } catch (e2) { throw new Error('無法讀取 HEIC 圖片'); } }
+  }
+  if (!src) {
     src = await new Promise((res, rej) => {
       const img = new Image();
       img.onload = () => res(img);
@@ -203,7 +207,7 @@ function selectAllIn(sel) {
 function pickFiles(input) {
   return new Promise(res => {
     input.value = '';
-    input.onchange = () => res([...input.files]);
+    input.onchange = async () => res(await heicToJpegFiles([...input.files]));
     input.click();
   });
 }

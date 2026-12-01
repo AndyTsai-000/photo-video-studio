@@ -1,5 +1,6 @@
 // 首頁的「快速開始」：常用和新功能一鍵直達
 const QUICK = [
+  ['conv', 'conv', '圖片轉檔', '<path d="M14 3H7a2 2 0 0 0-2 2v6M14 3l5 5v11a2 2 0 0 1-2 2h-5"/><path d="M14 3v5h5"/><path d="M3 17h7M7.5 14.5L10 17l-2.5 2.5"/>'],
   ['photo', 'cutout', '一鍵去背', '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="10" r="2.6"/><path d="M7.6 17.2c.7-2.3 2.2-3.5 4.4-3.5s3.7 1.2 4.4 3.5"/>'],
   ['photo', 'product', '商品圖', '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>'],
   ['photo', 'idphoto', '證件照', '<rect x="4.5" y="3" width="15" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18c.8-2.4 2.4-3.6 4.5-3.6s3.7 1.2 4.5 3.6"/>'],
@@ -32,6 +33,7 @@ function quickVideoAction(k) {
   }
 }
 function runQuick(mode, k) {
+  if (mode === 'conv') { setMode('conv'); return; }
   if (mode === 'photo') {
     setMode('photo');
     P.tool = k;

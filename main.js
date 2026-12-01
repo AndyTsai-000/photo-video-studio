@@ -1,7 +1,7 @@
 // 模式切換、上方工具列、匯出設定
 let MODE = 'home';
 const OPEN_LABEL = { photo: '開啟圖片', collage: '加入素材', video: '加入素材' };
-const MODES = ['home', 'auto', 'avatar', 'music', 'photo', 'collage', 'video'];
+const MODES = ['home', 'auto', 'avatar', 'music', 'conv', 'photo', 'collage', 'video'];
 
 // 匯出設定會記在瀏覽器裡，下次打開沿用
 const EXP = {
@@ -30,7 +30,8 @@ function setMode(mode) {
   MODE = mode;
   $('#app').dataset.mode = mode;
   for (const id of MODES) $('#' + id).hidden = id !== mode;
-  $('#barActions').hidden = mode === 'home' || mode === 'auto' || mode === 'avatar' || mode === 'music';
+  $('#barActions').hidden = mode === 'home' || mode === 'auto' || mode === 'avatar' || mode === 'music' || mode === 'conv';
+  if (mode === 'conv') convPanel();
   if (mode === 'auto') autoPanel();
   if (mode === 'music') songPanel();
   if (mode === 'avatar') { syncAvatarEmpty(); avatarPanel(); }
@@ -42,7 +43,7 @@ function setMode(mode) {
   refit();
 }
 function refit() {
-  if (MODE === 'home' || MODE === 'auto') return;
+  if (MODE === 'home' || MODE === 'auto' || MODE === 'conv') return;
   if (MODE === 'music') { SONG.list.forEach(songDrawWave); return; }
   if (MODE === 'avatar') { avatarRefresh(); return; }
   if (MODE === 'photo') { fit(PV, P.zoom); syncCropBox(); }
@@ -63,6 +64,7 @@ function setPanelOff(mode, off) {
 }
 async function openForMode(files) {
   if (MODE === 'auto') { if (files) addAutoFiles(files); return; }
+  if (MODE === 'conv') { if (files) addConvFiles(files); return; }
   if (MODE === 'music') return;
   if (MODE === 'avatar') { const f = (files || []).find(x => x.type.startsWith('image/')); if (f) setAvatarPhoto(f); return; }
   if (MODE === 'home') {
@@ -297,18 +299,18 @@ window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => {
   e.preventDefault();
   const files = [...(e.dataTransfer ? e.dataTransfer.files : [])];
-  if (files.length) openForMode(files);
+  if (files.length) heicToJpegFiles(files).then(openForMode);
 });
 window.addEventListener('paste', e => {
   const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/'));
-  if (files.length && MODE !== 'video' && MODE !== 'auto' && MODE !== 'avatar' && MODE !== 'music') { e.preventDefault(); openForMode(files); }
+  if (files.length && MODE !== 'video' && MODE !== 'auto' && MODE !== 'conv' && MODE !== 'avatar' && MODE !== 'music') { e.preventDefault(); openForMode(files); }
 });
 
 window.addEventListener('keydown', e => {
   const tag = e.target.tagName;
   const typing = tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && e.target.type !== 'range');
   if (e.key === 'Escape') closeExportDialog();
-  if (typing || V.exporting || !$('#dlg').hidden || MODE === 'home' || MODE === 'auto' || MODE === 'avatar' || MODE === 'music') return;
+  if (typing || V.exporting || !$('#dlg').hidden || MODE === 'home' || MODE === 'auto' || MODE === 'avatar' || MODE === 'music' || MODE === 'conv') return;
   const key = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, video = MODE === 'video';
   if (MODE !== 'collage' && cmd && key === 'z') { e.preventDefault(); e.shiftKey ? (video ? vRedo() : redo()) : (video ? vUndo() : undo()); }
   else if (MODE !== 'collage' && cmd && key === 'y') { e.preventDefault(); video ? vRedo() : redo(); }

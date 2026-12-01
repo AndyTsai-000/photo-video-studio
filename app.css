@@ -578,7 +578,7 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .panel-toggle { background: var(--raised); border-color: var(--line-soft); box-shadow: var(--shadow-1); }
 
 /* 首頁：背景加一點光暈，卡片浮起來 */
-#home, #auto { background: radial-gradient(900px 420px at 15% -10%, rgba(255, 111, 145, .13), transparent 60%), radial-gradient(800px 420px at 100% 0%, rgba(255, 164, 126, .08), transparent 60%), var(--bg); }
+#home, #auto, #conv { background: radial-gradient(900px 420px at 15% -10%, rgba(255, 111, 145, .13), transparent 60%), radial-gradient(800px 420px at 100% 0%, rgba(255, 164, 126, .08), transparent 60%), var(--bg); }
 .home-inner h1 { letter-spacing: .06em; }
 #home .home-inner h1::after { content: ""; display: block; width: 56px; height: 3px; margin-top: 14px; border-radius: 3px; background: var(--grad); }
 .home-card { background: linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, 0)), var(--surface); border-color: var(--line); box-shadow: var(--shadow-1); transition: border-color .2s, transform .2s, box-shadow .2s; }
@@ -937,3 +937,15 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .tpl[aria-pressed="true"] img, .tpl[aria-pressed="true"] .tpl-ph { border-color: var(--accent); }
 .tpl[aria-pressed="true"] span { color: var(--accent); }
 .tpl:disabled { opacity: .5; cursor: wait; }
+
+/* 轉檔頁：檔案清單 */
+#conv { display: block; overflow-y: auto; }
+.conv-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.conv-row { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 10px; background: rgba(255, 255, 255, .04); border: 1px solid var(--line); }
+.conv-row img, .conv-ph { flex: none; width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: rgba(255, 255, 255, .06); display: grid; place-items: center; color: var(--muted); }
+.conv-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.conv-meta strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-meta span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.conv-meta span.warn { color: #ff8a8a; }
+.conv-row .btn { flex: none; min-height: 32px; padding: 4px 10px; }
+.conv-x { width: 32px; padding: 0 !important; }
