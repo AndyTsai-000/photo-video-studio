@@ -106,7 +106,8 @@ function drawClip(ctx, c, local, W, H) {
   // 模糊背景：先鋪一層放大、模糊的同一個畫面，再把完整畫面疊上去
   const sc = (c.fit === 'cover' ? cover : contain) * c.zoom * kb;
   const mask = c.bgx ? personMask(c.el) : null;
-  if (mask) {
+  if (c.prod && c.prodData && c.kind === 'image' && typeof prodDraw === 'function') prodDraw(ctx, c, local, W, H, f);   // 商品動態
+  else if (mask) {
     // 人像去背：先畫新背景，再把「人」單獨疊上去
     drawBgx(ctx, c, sw, sh, cover, f.css, W, H);
     if (!V.personCv || V.personCv.width !== W || V.personCv.height !== H) V.personCv = mk(W, H);
@@ -859,6 +860,7 @@ function vPanel() {
     else chips(el, V_TRANS, clip.trans || 'none', v => { clip.trans = v; });
     el.append(h('h3', { text: '鏡頭' }));
     chips(el, [['none', '不動'], ['in', '緩慢推近'], ['out', '緩慢拉遠']], clip.kb || 'none', v => { clip.kb = v; drawFrame(); });
+    if (typeof prodClipPanel === 'function') prodClipPanel(root, clip);
     el = group(root, 'clip.filter', '濾鏡與色彩');
     chips(el, V_FILTERS.map(f => [f[0], f[1]]), clip.filter, v => { clip.filter = v; drawFrame(); });
     for (const [k, label] of [['b', '亮度'], ['c', '對比'], ['s', '飽和度']]) {
@@ -1533,7 +1535,7 @@ function elId(el) {
   return elIds.get(el);
 }
 function vKey() {
-  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap]), V.texts, V.aspect]);
+  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod]), V.texts, V.aspect]);
 }
 function vCommit() {
   const k = vKey();
