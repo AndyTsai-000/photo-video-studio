@@ -949,3 +949,6 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .conv-meta span.warn { color: #ff8a8a; }
 .conv-row .btn { flex: none; min-height: 32px; padding: 4px 10px; }
 .conv-x { width: 32px; padding: 0 !important; }
+
+/* 品牌字：中文「映刻」＋小一號、字距拉開的 Studio */
+.brand span { font-family: var(--font-body); font-size: .62em; font-weight: 500; letter-spacing: .18em; margin-left: 7px; vertical-align: .14em; opacity: .85; }

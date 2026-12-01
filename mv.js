@@ -237,7 +237,7 @@ async function mvBuild() {
     if (file) { setMusicFile(file, { title: title + '（AI 生成 MV）', credit: '' }); V.music.vol = 1; V.music.fadeOut = false; }
     V.mv = {
       look, beat, bar, secs, lyrics, title, sub: MV.ana && MV.ana.engine === 'claude' && MV.ana.scene ? '' : '',
-      credit: MV.music ? (lyrics.length && MV.singer === 'ai' ? 'Vocal：幻晓伊（AI 歌聲，旋转P 製作）' : lyrics.length && MV.singer === 'tts' ? 'Vocal：光影工作室調音歌手' : '') : '',
+      credit: MV.music ? (lyrics.length && MV.singer === 'ai' ? 'Vocal：幻晓伊（AI 歌聲，旋转P 製作）' : lyrics.length && MV.singer === 'tts' ? 'Vocal：映刻調音歌手' : '') : '',
       music: !!file, flags: { bars: L.bars > 0, flash: true, pulse: true, leak: L.leak > 0, grain: L.grain > 0, lyrics: true, title: true }
     };
     STT.auto = sttWas;
@@ -341,7 +341,7 @@ function mvDrawText(ctx, W, H) {
     const a = Math.min(1, (t - (total - 3)) / 0.6);
     const lines = [[M.title, u * 0.075, H * 0.44]];
     if (M.credit) lines.push([M.credit, u * 0.03, H * 0.44 + u * 0.09, 'rgba(255,255,255,.85)', 500]);
-    if (M.music) lines.push(['Music：光影工作室 AI 作曲', u * 0.03, H * 0.44 + u * (M.credit ? 0.135 : 0.09), 'rgba(255,255,255,.85)', 500]);
+    if (M.music) lines.push(['Music：映刻 AI 作曲', u * 0.03, H * 0.44 + u * (M.credit ? 0.135 : 0.09), 'rgba(255,255,255,.85)', 500]);
     card(lines, a, 0.4);
   }
   // KTV 歌詞：唱到哪個字，那個字就變色
