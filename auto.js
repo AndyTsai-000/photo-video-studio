@@ -10,7 +10,8 @@ const AUTO_STYLES = [
 ];
 const AU = {
   items: [], style: 'vlog', trans: 'style', aspect: '9:16', length: 'auto', order: 'added',
-  music: null, musicMeta: null, beat: true, title: '', ending: '', audio: 'low', captions: true, busy: false
+  music: null, musicMeta: null, beat: true, title: '', ending: '', audio: 'low', captions: true, busy: false,
+  cmd: '', cmdNote: '', pace: 1, filterSet: null, kbSet: null, songReq: null, orderIdx: null
 };
 
 // 轉場：跟著風格、全部同一種、或每段隨機換（不會連續兩段一樣）
@@ -96,6 +97,15 @@ async function runAutoEdit() {
   if (!AU.items.length) { toast('先加入照片或影片'); return; }
   AU.busy = true;
   autoPanel();
+  if (AU.cmd.trim()) {
+    let r = null;
+    const sample = typeof mvClaude === 'function' ? await mvClaude() : null;
+    if (sample) { aiStatus('AI 正在看素材、理解你的要求…', 1); try { r = await autoAskClaude(AU.cmd.trim(), sample); } catch (e) { r = null; } aiStatus(null); }
+    if (!r) r = autoParseCmd(AU.cmd);
+    const said = autoApplyCmd(r);
+    AU.cmdNote = (r.summary ? r.summary + '（' : '') + (said ? 'AI 理解成：' + said : '這句話裡沒有找到可以設定的項目，照下面選的設定剪') + (r.summary ? '）' : '');
+    autoPanel();
+  } else { AU.pace = 1; AU.filterSet = null; AU.kbSet = null; AU.songReq = null; AU.orderIdx = null; AU.cmdNote = ''; }
   const st = AUTO_STYLES.find(s => s[0] === AU.style)[3], sttWas = STT.auto, skipped = [];
   try {
     pause();
@@ -105,7 +115,8 @@ async function runAutoEdit() {
     V.aspect = AU.aspect;
     STT.auto = false;   // 字幕等片段挑好之後再處理，這裡先不要自動跑
     let items = AU.items.slice();
-    if (AU.order === 'time') items.sort((a, b) => a.file.lastModified - b.file.lastModified);
+    if (AU.orderIdx && AU.orderIdx.length) { const rest = items.filter((_, i) => !AU.orderIdx.includes(i)); items = AU.orderIdx.map(i => AU.items[i]).filter(Boolean).concat(rest); }
+    else if (AU.order === 'time') items.sort((a, b) => a.file.lastModified - b.file.lastModified);
     else if (AU.order === 'random') for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; }
     for (let i = 0; i < items.length; i++) {
       const f = items[i].file;
@@ -118,17 +129,31 @@ async function runAutoEdit() {
     if (!V.clips.length) throw new Error('empty');
 
     let beat = 0;
+    // 指令裡要配樂、又還沒有選音樂：照預計的長度 AI 作一首
+    if (AU.songReq && !AU.music && typeof songRender === 'function') {
+      const T0 = AU.length === 'auto' ? 0 : +AU.length, est = T0 || V.clips.length * (st.d[0] + st.d[1]) / 2 * AU.pace;
+      aiStatus('正在作配樂…', 0.52);
+      try {
+        const sr = await songRender({ seed: (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, style: AU.songReq.style, mood: AU.songReq.mood, tempo: AU.pace > 1.2 ? 'slow' : AU.pace < 0.85 ? 'fast' : 'auto', lead: 'auto', end: 'fade', secs: Math.max(10, Math.round(est + 2)), drums: true, bass: true, melody: true });
+        const name = 'AI 配樂（' + SONG_STYLES[AU.songReq.style].name + '）';
+        AU.music = new File([songWav(sr.L, sr.R)], name + '.wav', { type: 'audio/wav' }); AU.musicMeta = { title: name, credit: '' };
+        AU.songBeat = sr.beat;
+        if (typeof rememberMusic === 'function') rememberMusic(AU.music, AU.musicMeta);
+      } catch (e) { AU.music = null; }
+      AU.songReq = null;
+    }
     if (AU.music) {
       setMusicFile(AU.music, AU.musicMeta);
       V.music.fadeOut = true; V.music.vol = 0.7;
       if (AU.beat) {
         aiStatus('正在分析音樂節拍…', 0.55);
-        try { beat = await detectBeat(AU.music); } catch (e) { beat = 0; }
+        if (AU.songBeat && AU.musicMeta && /^AI 配樂/.test(AU.musicMeta.title)) beat = AU.songBeat;
+        else { try { beat = await detectBeat(AU.music); } catch (e) { beat = 0; } }
       }
     }
     // 每一段的長度：指定總長就平均分，否則照風格；有節拍就對齊到拍子上
     const src = V.clips.slice(), n = src.length, T = AU.length === 'auto' ? 0 : +AU.length;
-    const base = T ? clamp(T / n, 0.8, 6) : (st.d[0] + st.d[1]) / 2;
+    const base = T ? clamp(T / n, 0.8, 6) : (st.d[0] + st.d[1]) / 2 * AU.pace;
     const minBeat = beat ? beat * (beat < 0.45 ? 2 : 1) : 0;
     const snap = x => (beat ? Math.max(minBeat, Math.round(x / beat) * beat) : x);
     const perVideo = T && n * base < T * 0.8 ? 3 : 1;   // 素材少、目標長：同一支影片多取幾段
@@ -153,9 +178,9 @@ async function runAutoEdit() {
     }
     const [ra, rb] = V_ASPECTS[AU.aspect];
     out.forEach((c, i) => {
-      c.filter = st.filter; c.vig = st.vig;
+      c.filter = AU.filterSet || st.filter; c.vig = st.vig;
       c.trans = autoTransFor(i, st, i ? out[i - 1].trans : 'none');
-      c.kb = st.kb === 'alt' ? (i % 2 ? 'out' : 'in') : st.kb;
+      c.kb = AU.kbSet || (st.kb === 'alt' ? (i % 2 ? 'out' : 'in') : st.kb);
       // 直式素材放進橫式畫面（或反過來）時用模糊背景補滿，不要把主體裁掉一大半
       const sw = c.kind === 'video' ? c.el.videoWidth : c.el.width, sh = c.kind === 'video' ? c.el.videoHeight : c.el.height;
       c.fit = ra !== rb && (sw >= sh) !== (ra >= rb) ? 'blur' : 'cover';
@@ -255,7 +280,16 @@ function autoPanel() {
   }
   c.append(h('button', { class: 'btn ' + (AU.items.length ? '' : 'primary ') + 'wide', text: AU.items.length ? '再加入照片或影片' : '加入照片或影片', onclick: async () => addAutoFiles(await pickFiles($('#fileMedia'))) }));
 
-  c = card('2　風格');
+  c = card('2　想做成什麼樣的影片？', '用一句話說就好，AI 會幫你把下面的設定選好再剪。不寫也可以，照下面自己選。');
+  const cmd = h('textarea', { id: 'autoCmd', rows: 2, maxlength: 300, placeholder: '例如：做成 15 秒直式短片，節奏快一點，配輕快的音樂，開頭寫「台南兩天一夜」' });
+  cmd.value = AU.cmd;
+  cmd.addEventListener('input', () => { AU.cmd = cmd.value; });
+  c.append(cmd);
+  c.append(h('div', { class: 'song-ideas' }, h('span', { text: '例如：' }), AUTO_CMD_EX.map(t => h('button', { class: 'chip-mini', text: t, onclick: () => { AU.cmd = cmd.value = t; } }))));
+  if (AU.cmdNote) c.append(h('p', { class: 'song-note', text: AU.cmdNote }));
+  if (!AU.cmd.trim() || !window.claude) c.append(h('p', { class: 'hint', text: window.claude ? 'Claude 會看你的照片一起決定順序和標題。' : '可以說：比例（直式、橫式、方形）、幾秒、風格（溫馨、電影感、活力、簡潔、商品）、節奏快慢、轉場、濾鏡、慢慢放大、照拍攝時間排、配什麼音樂、片頭片尾寫什麼。' }));
+
+  c = card('3　風格');
   c.append(h('div', { class: 'auto-styles' }, AUTO_STYLES.map(([key, name, desc]) => h('button', {
     class: 'auto-style', 'aria-pressed': String(AU.style === key), onclick: () => { AU.style = key; autoPanel(); }
   }, h('strong', { text: name }), h('span', { text: desc })))));
@@ -263,15 +297,17 @@ function autoPanel() {
   chips(c, AUTO_TRANS, AU.trans, v => { AU.trans = v; try { localStorage.setItem('autoTrans', v); } catch (e) { /* 略過 */ } });
   c.append(h('p', { class: 'hint', text: '「跟著風格」會用上面風格搭配好的轉場。剪好後也可以在手動剪輯裡點片段，個別再改。' }));
 
-  c = card('3　畫面比例與長度');
+  c = card('4　畫面比例與長度');
   c.append(h('h3', { text: '比例' }));
   chips(c, [['9:16', '直式 9:16（短影音）'], ['16:9', '橫式 16:9'], ['1:1', '方形 1:1'], ['4:5', '4:5']], AU.aspect, v => { AU.aspect = v; });
   c.append(h('h3', { text: '影片長度' }));
-  chips(c, [['auto', '自動（照素材數量）'], ['15', '約 15 秒'], ['30', '約 30 秒'], ['60', '約 60 秒']], AU.length, v => { AU.length = v; });
+  const lens = [['auto', '自動（照素材數量）'], ['15', '約 15 秒'], ['30', '約 30 秒'], ['60', '約 60 秒']];
+  if (!lens.some(l => l[0] === AU.length)) lens.push([AU.length, '約 ' + AU.length + ' 秒']);
+  chips(c, lens, AU.length, v => { AU.length = v; });
   c.append(h('h3', { text: '素材順序' }));
   chips(c, [['added', '照上面排的順序'], ['time', '照拍攝時間'], ['random', '隨機']], AU.order, v => { AU.order = v; });
 
-  c = card('4　配樂與聲音', AU.music ? '配樂：' + ((AU.musicMeta && AU.musicMeta.title) || AU.music.name) : '不加也可以。加了配樂會自動在結尾淡出。');
+  c = card('5　配樂與聲音', AU.music ? '配樂：' + ((AU.musicMeta && AU.musicMeta.title) || AU.music.name) : '不加也可以。加了配樂會自動在結尾淡出。');
   c.append(h('div', { class: 'chips' },
     h('button', { class: 'btn', text: 'AI 作曲', title: '自動寫一首原創配樂', onclick: () => openSongFrom('auto') }),
     h('button', { class: 'btn', text: '搜尋免費音樂或貼網址', onclick: () => openMusicDialog((file, meta) => { AU.music = file; AU.musicMeta = meta; autoPanel(); }) }),
@@ -282,7 +318,7 @@ function autoPanel() {
   if (AU.music) chips(c, [['low', '調小聲（襯在配樂下）'], ['keep', '保留原音量'], ['mute', '靜音']], AU.audio, v => { AU.audio = v; });
   else chips(c, [['keep', '保留'], ['mute', '靜音']], AU.audio === 'mute' ? 'mute' : 'keep', v => { AU.audio = v; });
 
-  c = card('5　文字', '影片裡有人說話時，會自動聽出來變成字幕。聽錯的字之後在「手動剪輯」點那句字幕就能改。');
+  c = card('6　文字', '影片裡有人說話時，會自動聽出來變成字幕。聽錯的字之後在「手動剪輯」點那句字幕就能改。');
   const field = (id, label, key, ph) => {
     const input = h('input', { type: 'text', id, placeholder: ph, maxlength: 40 });
     input.value = AU[key];
@@ -298,4 +334,133 @@ function autoPanel() {
   go.append(h('button', { class: 'btn primary wide big', disabled: AU.busy || !AU.items.length, text: AU.busy ? '正在剪輯…' : '開始智能剪輯', onclick: runAutoEdit }));
   go.append(h('p', { text: '完成後會自動切到「手動剪輯」，可以先預覽、微調，再按「匯出」存成影片。' }));
   el.append(go);
+}
+
+// ── 一句話指令：把「做成 15 秒直式短片，節奏快，配輕快的音樂，開頭寫『台南兩天一夜』」換成上面那些設定 ──
+// Claude 版讓 Claude 看照片一起決定（還能排順序、想標題）；獨立網址用關鍵字判斷
+const AUTO_CMD_EX = ['做成 15 秒直式短片，節奏快一點，配輕快的音樂，開頭寫「台南兩天一夜」', '溫馨的生日影片，每張停久一點，慢慢放大，最後寫「生日快樂」', '商品介紹影片，乾淨簡單，30 秒，配科技感的音樂', '照拍攝時間排，電影感，不要轉場，橫式'];
+const AUTO_SONG_FOR = { vlog: ['acoustic', 'happy'], energetic: ['edm', 'happy'], warm: ['piano', 'warm'], cinematic: ['cinema', 'epic'], clean: ['corporate', 'auto'] };
+function cnNum(s) {
+  if (/^\d+(\.\d+)?$/.test(s)) return +s;
+  const d = { 零: 0, 一: 1, 兩: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (s === '半') return 0.5;
+  if (s.includes('十')) { const [a, b] = s.split('十'); return (a ? d[a] || 0 : 1) * 10 + (b ? d[b] || 0 : 0); }
+  return d[s] != null ? d[s] : NaN;
+}
+function autoParseCmd(t) {
+  const r = {}, has = re => re.test(t);
+  // 比例
+  if (has(/直式|直的|直立|限時動態|reels|shorts|抖音|tiktok|短影音|9\s*[:：比]\s*16/i)) r.aspect = '9:16';
+  else if (has(/橫式|橫的|youtube|16\s*[:：比]\s*9|寬螢幕/i)) r.aspect = '16:9';
+  else if (has(/方形|正方|1\s*[:：比]\s*1/)) r.aspect = '1:1';
+  else if (has(/4\s*[:：比]\s*5|(ig|instagram)\s*貼文/i)) r.aspect = '4:5';
+  else if (has(/\big\b|instagram/i)) r.aspect = '9:16';
+  // 長度
+  const N = '(\\d+(?:\\.\\d+)?|[一二兩三四五六七八九十半]+)';
+  const ms = new RegExp(N + '\\s*分(?:鐘)?(?:\\s*' + N + '\\s*秒)?').exec(t), ss = new RegExp(N + '\\s*秒').exec(t);
+  let len = NaN;
+  if (ms) len = cnNum(ms[1]) * 60 + (ms[2] ? cnNum(ms[2]) : /分(鐘)?半/.test(t) ? 30 : 0);
+  else if (ss) len = cnNum(ss[1]);
+  if (len > 0) r.length = String(Math.round(clamp(len, 5, 180)));
+  // 風格
+  if (has(/商品|產品|開箱|廣告|宣傳|介紹.*(店|品)|上架/)) { r.style = 'clean'; r.kb = 'in'; r.trans = 'fade'; r.product = true; }
+  if (has(/快剪|活力|動感|熱血|運動|派對|炫|酷/)) r.style = 'energetic';
+  else if (has(/溫馨|溫暖|回憶|家人|家庭|生日|紀念|感人|感動|婚禮|寶寶|畢業/)) r.style = 'warm';
+  else if (has(/電影|大片|質感|史詩|微電影/)) r.style = 'cinematic';
+  else if (has(/簡潔|簡單|乾淨|不要濾鏡|原色/)) r.style = 'clean';
+  else if (has(/旅行|旅遊|vlog|出遊|日常|出國|露營/i)) r.style = r.style || 'vlog';
+  // 節奏
+  if (has(/停久|久一點|長一點|慢一點|慢慢看|節奏慢|悠閒|放慢/)) r.pace = 1.45;
+  else if (has(/快一點|節奏快|快節奏|很快|快速|快剪/)) r.pace = 0.7;
+  // 轉場
+  if (has(/不要轉場|沒有轉場|不用轉場|直接切/)) r.trans = 'none';
+  else if (has(/淡入|淡出|淡化|漸變/)) r.trans = 'fade';
+  else if (has(/滑入|滑動|滑過/)) r.trans = 'slide';
+  else if (has(/推移/)) r.trans = 'push';
+  else if (has(/擦除/)) r.trans = 'wipe';
+  else if (has(/轉場.{0,4}(放大|縮放)/)) r.trans = 'zoom';
+  else if (has(/轉場.{0,6}(隨機|多變|不一樣|都不同|豐富)|各種轉場/)) r.trans = 'mix';
+  // 鏡頭動態
+  if (has(/不要(放大|縮放|晃|移動|動)|靜止|固定/)) r.kb = 'none';
+  else if (has(/拉遠|慢慢縮小|往後拉/)) r.kb = 'out';
+  else if (has(/(慢慢)?(放大|推近|拉近)|zoom ?in/i) && !has(/轉場.{0,4}放大/)) r.kb = 'in';
+  // 濾鏡
+  for (const [k, label] of PRESETS) if (k !== 'none' && t.includes(label)) { r.filter = k; break; }
+  if (!r.filter) { if (has(/冷色|冷冷/)) r.filter = 'cool'; else if (has(/暖色|暖暖/)) r.filter = 'warm'; else if (has(/黑白/)) r.filter = 'bw'; else if (has(/不要濾鏡|原色/)) r.filter = 'none'; }
+  // 順序
+  if (has(/拍攝時間|時間順序|照時間|按時間/)) r.order = 'time';
+  else if (has(/隨機(排|順序|播)|順序.{0,3}(隨機|打亂)|打亂/)) r.order = 'random';
+  else if (has(/照(我|上面)?(放|排|選)的順序/)) r.order = 'added';
+  // 文字：「」或引號裡的字
+  const q = '[「『"“]([^」』"”]{1,40})[」』"”]';
+  const tt = new RegExp('(?:開頭|片頭|標題|一開始|最前面)[^「『"“]{0,8}' + q).exec(t), te = new RegExp('(?:結尾|片尾|最後|結束)[^「『"“]{0,8}' + q).exec(t);
+  if (tt) r.title = tt[1];
+  if (te) r.ending = te[1];
+  if (!tt && !te) { const any = new RegExp(q).exec(t); if (any) r.title = any[1]; }
+  // 音樂
+  if (has(/不要(音樂|配樂|bgm)|不配樂|不用(音樂|配樂)/i)) r.music = 'none';
+  else if (has(/音樂|配樂|歌|bgm|背景樂|旋律/i)) {
+    const p = typeof songParse === 'function' ? songParse(t) : {}, d = AUTO_SONG_FOR[r.style || AU.style] || AUTO_SONG_FOR.vlog;
+    r.music = { style: p.style || (r.product ? 'corporate' : d[0]), mood: p.mood || d[1] };
+  }
+  // 原本的聲音、字幕
+  if (has(/靜音|不要原(本的)?(聲|音)|消音|不要聲音/)) r.audio = 'mute';
+  else if (has(/保留原(本的)?(聲|音)/)) r.audio = 'keep';
+  if (has(/不要字幕|字幕.{0,2}關|不用字幕/)) r.captions = false;
+  else if (has(/字幕/)) r.captions = true;
+  return r;
+}
+// Claude 版：看素材縮圖，一起決定設定、順序、標題
+async function autoAskClaude(text, sample) {
+  const imgs = [];
+  for (const it of AU.items.slice(0, 10)) { try { const { cv } = await mvThumb(it, 512); imgs.push(await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.8))); } catch (e) { imgs.push(null); } }
+  const list = AU.items.slice(0, 10).map((it, i) => (i + 1) + '. ' + (it.kind === 'video' ? '影片' : '照片') + '（' + it.file.name + '）').join('\n');
+  const prompt = '你是短影音剪輯師。使用者放了 ' + AU.items.length + ' 個素材（附上前 ' + imgs.filter(Boolean).length + ' 個的縮圖，順序如下）：\n' + list +
+    '\n\n使用者的要求：「' + text + '」\n\n請決定剪輯設定，只回覆 JSON，不知道的欄位填 null：\n' +
+    '{"style":"vlog|energetic|warm|cinematic|clean","aspect":"9:16|16:9|1:1|4:5","length":秒數,"pace":每段長短倍數 0.6~1.6,' +
+    '"order":[素材編號依播放順序，從 1 開始，全部都要列出],"trans":"none|fade|slide|push|zoom|wipe|mix","filter":"none|fresh|warm|cool|japan|film|vintage|bw|vivid|sweet",' +
+    '"kb":"in|out|none（鏡頭慢慢放大／拉遠／不動）","title":"片頭字（使用者有要求或很適合才填，12 字內）","ending":"片尾字",' +
+    '"music":{"style":"pop|lofi|cinema|edm|acoustic|piano|corporate|hiphop|jazz|chinese|kids|rock","mood":"happy|warm|chill|touch|epic|mystery|sad"} 或 "none"（使用者說不要音樂）或 null（沒提到）,' +
+    '"audio":"keep|low|mute","captions":true|false,"summary":"用一句台灣繁體中文說明你怎麼安排"}\n使用者沒提到的就照素材內容判斷最適合的；標題用台灣繁體中文，不要編造價格或事實。';
+  const r = await sample.json(prompt, { images: imgs.filter(Boolean) });
+  if (!r || typeof r !== 'object') throw new Error('bad');
+  const out = {}, pick = (v, ok) => (ok.includes(v) ? v : undefined);
+  out.style = pick(r.style, AUTO_STYLES.map(s => s[0]));
+  out.aspect = pick(r.aspect, ['9:16', '16:9', '1:1', '4:5']);
+  if (Number.isFinite(+r.length) && +r.length > 0) out.length = String(Math.round(clamp(+r.length, 5, 180)));
+  if (Number.isFinite(+r.pace) && +r.pace > 0) out.pace = clamp(+r.pace, 0.6, 1.6);
+  if (Array.isArray(r.order)) { const idx = r.order.map(v => Math.round(+v) - 1).filter(i => i >= 0 && i < AU.items.length); if (new Set(idx).size === idx.length && idx.length >= Math.min(AU.items.length, 10)) out.orderIdx = idx; }
+  out.trans = pick(r.trans, AUTO_TRANS.map(x => x[0]));
+  out.filter = pick(r.filter, PRESETS.map(p => p[0]));
+  out.kb = pick(r.kb, ['in', 'out', 'none']);
+  if (typeof r.title === 'string' && r.title.trim()) out.title = r.title.trim().slice(0, 40);
+  if (typeof r.ending === 'string' && r.ending.trim()) out.ending = r.ending.trim().slice(0, 40);
+  if (r.music === 'none') out.music = 'none';
+  else if (r.music && typeof r.music === 'object' && SONG_STYLES[r.music.style]) out.music = { style: r.music.style, mood: SONG_MOODS.some(m => m[0] === r.music.mood) ? r.music.mood : 'auto' };
+  out.audio = pick(r.audio, ['keep', 'low', 'mute']);
+  if (typeof r.captions === 'boolean') out.captions = r.captions;
+  out.summary = typeof r.summary === 'string' ? r.summary.slice(0, 120) : '';
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}
+// 把解析結果套到設定上，回傳一句說明（顯示給使用者看 AI 理解成什麼）
+function autoApplyCmd(r) {
+  AU.pace = 1; AU.filterSet = null; AU.kbSet = null; AU.songReq = null; AU.orderIdx = null;
+  const bits = [];
+  if (r.style) { AU.style = r.style; bits.push('風格「' + AUTO_STYLES.find(s => s[0] === r.style)[1] + '」'); }
+  if (r.aspect) { AU.aspect = r.aspect; bits.push(r.aspect); }
+  if (r.length) { AU.length = r.length; bits.push('約 ' + r.length + ' 秒'); }
+  if (r.pace && Math.abs(r.pace - 1) > 0.05) { AU.pace = r.pace; bits.push(r.pace > 1 ? '每段停久一點' : '節奏加快'); }
+  if (r.trans) { AU.trans = r.trans; bits.push('轉場「' + AUTO_TRANS.find(x => x[0] === r.trans)[1] + '」'); }
+  if (r.filter) { AU.filterSet = r.filter; bits.push('濾鏡「' + PRESETS.find(p => p[0] === r.filter)[1] + '」'); }
+  if (r.kb) { AU.kbSet = r.kb; bits.push({ in: '鏡頭慢慢放大', out: '鏡頭慢慢拉遠', none: '畫面不移動' }[r.kb]); }
+  if (r.orderIdx) { AU.orderIdx = r.orderIdx; AU.order = 'added'; bits.push('重新排了順序'); }
+  else if (r.order) { AU.order = r.order; bits.push({ time: '照拍攝時間排', random: '隨機排序', added: '照你排的順序' }[r.order]); }
+  if (r.title) { AU.title = r.title; bits.push('片頭「' + r.title + '」'); }
+  if (r.ending) { AU.ending = r.ending; bits.push('片尾「' + r.ending + '」'); }
+  if (r.music === 'none') { AU.music = null; AU.musicMeta = null; bits.push('不配樂'); }
+  else if (r.music && (!AU.music || (AU.musicMeta && /^AI 配樂/.test(AU.musicMeta.title || '')))) { AU.music = null; AU.musicMeta = null; AU.songReq = r.music; bits.push('AI 作一首' + SONG_STYLES[r.music.style].name + '配樂'); }
+  if (r.audio) { AU.audio = r.audio; if (r.audio === 'mute') bits.push('影片靜音'); }
+  if (r.captions != null) AU.captions = r.captions;
+  return bits.join('、');
 }
