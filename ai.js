@@ -141,6 +141,16 @@ self.onmessage = async e => {
       for (const k of s.outputNames) { out[k] = { data: r[k].data, dims: r[k].dims }; tr.push(r[k].data.buffer); }
       out.output = out[s.outputNames[0]];
       post({ type: 'done', out }, tr.filter((b, i) => tr.indexOf(b) === i));
+    } else if (m.type === 'depth') {
+      // 景深：Depth Anything V2 small（q8 約 27MB），數字越大越近
+      if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; }
+      if (!pipes.depth) pipes.depth = await TF.pipeline('depth-estimation', 'onnx-community/depth-anything-v2-small', {
+        dtype: 'q8', progress_callback: p => { if (p.status === 'progress' && p.file && p.file.endsWith('.onnx')) post({ type: 'download', progress: (p.progress || 0) / 100 }); }
+      });
+      post({ type: 'stage', text: '正在分析照片的遠近…' });
+      const res = await pipes.depth(new TF.RawImage(new Uint8ClampedArray(m.data), m.w, m.h, 4));
+      const t = res.predicted_depth, dims = t.dims, hh = dims[dims.length - 2], w = dims[dims.length - 1], depth = new Float32Array(t.data);
+      post({ type: 'done', depth, w, h: hh }, [depth.buffer]);
     } else if (m.type === 'skyseg') {
       // 天空：SegFormer（ADE20K 場景分割，第 2 類是天空）
       if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; }
@@ -185,7 +195,7 @@ function aiCall(msg, transfer, label, progress) {
   return new Promise((resolve, reject) => {
     if (AI.job) { reject(new Error('busy')); return; }
     clearTimeout(AI.idle);
-    aiEnsure(msg.type === 'matte' || msg.type === 'skyseg' ? 'tf' : 'ort');
+    aiEnsure(msg.type === 'matte' || msg.type === 'skyseg' || msg.type === 'depth' ? 'tf' : 'ort');
     msg.models = new URL('models/', location.href).href;
     msg.budget = isTouchDevice() ? 1.7e8 : 8e8;
     if (!AI.worker) AI.worker = new Worker(URL.createObjectURL(new Blob([AI_WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });

@@ -83,7 +83,9 @@ function drawClip(ctx, c, local, W, H) {
   const turned = c.rot % 180 !== 0, rw = turned ? sh : sw, rh = turned ? sw : sh;
   const cover = Math.max(W / rw, H / rh), contain = Math.min(W / rw, H / rh);
   const f = clipFilter(c), d = clipDur(c), prog = d > 0 ? clamp(local / d, 0, 1) : 0;
-  const kb = c.kb === 'in' ? 1 + 0.18 * prog : c.kb === 'out' ? 1.18 - 0.18 * prog : 1;
+  // 3D 立體：依景深重新取樣的畫面；景深還沒算好時先用慢慢推近代替
+  const src3 = c.kb === '3d' && c.kind === 'image' && typeof p3Frame === 'function' ? p3Frame(c, prog) : null;
+  const kb = c.kb === 'in' || (c.kb === '3d' && !src3) ? 1 + 0.18 * prog : c.kb === 'out' ? 1.18 - 0.18 * prog : 1;
   const put = (sc, css, overlay, tg, src, op) => {
     const dw = sw * sc, dh = sh * sc, g = tg || ctx, [ox, oy] = followShift(c, dw, dh, W, H);
     g.save();
@@ -119,7 +121,7 @@ function drawClip(ctx, c, local, W, H) {
     ctx.drawImage(V.personCv, 0, 0);
   } else {
     if (c.fit === 'blur') blurBackdrop(ctx, c, sw, sh, cover * 1.1, f.css, W, H);
-    put(sc, f.css, f.overlay);
+    put(sc, f.css, f.overlay, null, src3);
   }
   if (c.vig) {
     const diag = Math.hypot(W, H) / 2, g = ctx.createRadialGradient(W / 2, H / 2, diag * 0.45, W / 2, H / 2, diag);
@@ -799,6 +801,7 @@ function vPanel() {
   el.replaceChildren();
   // 智能剪輯剪出來的影片：隨時可以回到上一步的設定（素材、指令、風格都還在）再改
   if (typeof AU !== 'undefined' && AU.made && AU.items.length) root.append(h('button', { class: 'btn wide', id: 'backToAuto', text: '← 回到智能剪輯設定，再改一次', onclick: () => { pause(); setMode('auto'); toast('素材、指令和設定都還在，改好後再按「開始智能剪輯」。重新剪會取代現在這支影片。', 6000); } }));
+  if (typeof AU !== 'undefined' && AU.made && AU.items.length && typeof autoTemplateStrip === 'function') autoTemplateStrip(root);
   const clip = V.clips.find(c => c.id === V.sel), text = V.texts.find(t => t.id === V.selText);
   const refresh = () => { rebuildTL(); drawFrame(); };
   if (!clip && !text && V.selOver && overlayPanel(root)) return;
@@ -864,7 +867,11 @@ function vPanel() {
     el.append(h('p', { class: 'hint', text: '疊在這一段上的動態效果，預覽和匯出都看得到。' }));
     if (V.clips.length > 1) el.append(h('button', { class: 'btn', text: '套用到全部片段', onclick: () => { for (const x of V.clips) x.fx = clip.fx || 'none'; vCommit(); drawFrame(); toast('全部片段都換成「' + V_FX.find(f => f[0] === (clip.fx || 'none'))[1] + '」'); } }));
     el = group(root, 'clip.kb', '鏡頭');
-    chips(el, [['none', '不動'], ['in', '緩慢推近'], ['out', '緩慢拉遠']], clip.kb || 'none', v => { clip.kb = v; drawFrame(); });
+    chips(el, [['none', '不動'], ['in', '緩慢推近'], ['out', '緩慢拉遠']].concat(clip.kind === 'image' && typeof p3Frame === 'function' ? [['3d', '3D 立體']] : []), clip.kb || 'none', v => {
+      clip.kb = v; drawFrame();
+      if (v === '3d') p3Pick(clip, () => { vPanel(); drawFrame(); });
+    });
+    if (clip.kb === '3d') el.append(h('p', { class: 'hint', text: 'AI 估出照片裡的遠近，鏡頭移動時近的東西動得多、遠的動得少，照片就有立體感。第一次要下載約 27MB 的模型。' }));
     if (typeof prodClipPanel === 'function') prodClipPanel(root, clip);
     el = group(root, 'clip.filter', '濾鏡與色彩');
     chips(el, V_FILTERS.map(f => [f[0], f[1]]), clip.filter, v => { clip.filter = v; drawFrame(); });

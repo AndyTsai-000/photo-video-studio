@@ -3,6 +3,7 @@
 // 依風格套轉場／濾鏡／鏡頭推移。不是生成式 AI，不會憑空產生畫面。
 const AUTO_STYLES = [
   ['vlog', '旅行 Vlog', '節奏適中，滑入、上推、淡化交替，色調清新', { d: [2, 3], trans: ['slide', 'fade', 'up', 'push'], filter: 'fresh', kb: 'alt', vig: 0, anim: 'up' }],
+  ['photo3d', '3D 立體相冊', 'AI 讓照片變立體，鏡頭在景物間慢慢移動，適合風景、旅行、人像', { d: [3, 3.8], trans: ['fade', 'zoomthru', 'blur'], filter: 'fresh', kb: '3d', vig: 10, anim: 'fade' }],
   ['energetic', '活力快剪', '每段很短，閃白、甩鏡快速切換，畫面跟著震動，適合運動、派對', { d: [1.2, 2], trans: ['whip', 'flash', 'push', 'zoom'], filter: 'vivid', kb: 'alt', vig: 0, anim: 'pop', fx: ['shake', 'none'] }],
   ['warm', '溫馨回憶', '每段停留久一點，慢慢推近，暖色漏光，適合家庭、紀念', { d: [3, 4], trans: ['fade', 'burn'], filter: 'warm', kb: 'alt', vig: 20, anim: 'fade', fx: 'leak' }],
   ['cinematic', '電影感', '膠片色調、電影黑邊加暗角，沉穩', { d: [2.8, 3.6], trans: ['fade', 'blur', 'burn'], filter: 'film', kb: 'in', vig: 45, anim: 'fade', fx: 'bars' }],
@@ -110,7 +111,8 @@ async function runAutoEdit() {
   if (!AU.items.length) { toast('先加入照片或影片'); return; }
   AU.busy = true;
   autoPanel();
-  if (AU.cmd.trim()) {
+  if (AU.quick) { AU.fxSet = null; AU.filterSet = null; AU.kbSet = null; AU.songReq = null; }
+  else if (AU.cmd.trim()) {
     let r = null;
     const sample = typeof mvClaude === 'function' ? await mvClaude() : null;
     if (sample) { aiStatus('AI 正在看素材、理解你的要求…', 1); try { r = await autoAskClaude(AU.cmd.trim(), sample); } catch (e) { r = null; } aiStatus(null); }
@@ -136,7 +138,7 @@ async function runAutoEdit() {
       aiStatus('正在讀取素材 ' + (i + 1) + ' / ' + items.length + '…', i / items.length * 0.5);
       try {
         if (items[i].kind === 'video') await addVideoFile(f);
-        else { const cv = await fileToCanvas(f, 3840); V.clips.push(newClip('image', cv, f.name, 3, thumbOf(cv, cv.width, cv.height))); V.clips[V.clips.length - 1].srcItem = items[i]; }
+        else { const cv = items[i].cv || (items[i].cv = await fileToCanvas(f, 3840)); V.clips.push(newClip('image', cv, f.name, 3, thumbOf(cv, cv.width, cv.height))); V.clips[V.clips.length - 1].srcItem = items[i]; }
       } catch (e) { skipped.push(f.name); }
     }
     if (!V.clips.length) throw new Error('empty');
@@ -195,11 +197,17 @@ async function runAutoEdit() {
       c.trans = autoTransFor(i, st, i ? out[i - 1].trans : 'none');
       c.kb = AU.kbSet || (st.kb === 'alt' ? (i % 2 ? 'out' : 'in') : st.kb);
       c.fx = autoFxFor(i, st);
+      if (c.kb === '3d' && c.kind !== 'image') c.kb = 'in';
       // 直式素材放進橫式畫面（或反過來）時用模糊背景補滿，不要把主體裁掉一大半
       const sw = c.kind === 'video' ? c.el.videoWidth : c.el.width, sh = c.kind === 'video' ? c.el.videoHeight : c.el.height;
       c.fit = ra !== rb && (sw >= sh) !== (ra >= rb) ? 'blur' : 'cover';
       c.vol = AU.audio === 'mute' ? 0 : AU.music && AU.audio === 'low' ? 0.25 : 1;
     });
+    // 3D 立體：每張照片算一次景深（同一張照片換模板重剪時不用重算）
+    if (out.some(c => c.kb === '3d') && typeof p3Apply === 'function') {
+      const r3 = await p3Apply(out);
+      if (!r3.ok) toast('這裡下載不到景深模型，照片先用慢慢推近代替（3D 立體請用獨立網址）', 6000);
+    } else out.forEach(c => { if (c.kb === '3d') c.kb = 'in'; });
     // 商品動態：每張商品照去背，做出浮起／景深／光澤
     if (AU.prod !== 'none' && typeof prodApply === 'function' && out.some(c => c.kind === 'image')) {
       const pr = await prodApply(out, AU.prod);
@@ -249,7 +257,8 @@ async function runAutoEdit() {
       for (const c of out) if (c.kind === 'video' && !seen.has(c.el)) { seen.add(c.el); queueCaptions(c); }
     }
     const total = totalDur();
-    toast('剪好了：' + out.length + ' 段、共 ' + total.toFixed(1) + ' 秒' + (beat ? '，已對齊音樂節拍' : '') + (skipped.length ? '（有 ' + skipped.length + ' 個檔案讀不了，已略過）' : '') + '。按「播放」預覽，滿意就按「匯出」。', 7000);
+    if (AU.quick) toast('已換成「' + AUTO_STYLES.find(s => s[0] === AU.style)[1] + '」', 3000);
+    else toast('剪好了：' + out.length + ' 段、共 ' + total.toFixed(1) + ' 秒' + (beat ? '，已對齊音樂節拍' : '') + (skipped.length ? '（有 ' + skipped.length + ' 個檔案讀不了，已略過）' : '') + '。按「播放」預覽，滿意就按「匯出」。', 7000);
   } catch (e) {
     STT.auto = sttWas;
     aiStatus(null);
@@ -333,7 +342,7 @@ function autoPanel() {
   c.append(cmd);
   c.append(h('div', { class: 'song-ideas' }, h('span', { text: '例如：' }), AUTO_CMD_EX.map(t => h('button', { class: 'chip-mini', text: t, onclick: () => { AU.cmd = cmd.value = t; } }))));
   if (AU.cmdNote) c.append(h('p', { class: 'song-note', text: AU.cmdNote }));
-  if (!AU.cmd.trim() || !window.claude) c.append(h('p', { class: 'hint', text: window.claude ? 'Claude 會看你的照片一起決定順序和標題。' : '可以說：比例（直式、橫式、方形）、幾秒、風格（溫馨、電影感、活力、卡點、故障、復古錄影帶、膠片、夢幻、高級質感、飄雪、簡潔、商品）、節奏快慢、轉場（閃白、甩鏡、穿越、旋轉…）、特效（震動、漏光、光斑、星光…）、濾鏡、慢慢放大、照拍攝時間排、配什麼音樂、片頭片尾寫什麼。' }));
+  if (!AU.cmd.trim() || !window.claude) c.append(h('p', { class: 'hint', text: window.claude ? 'Claude 會看你的照片一起決定順序和標題。' : '可以說：比例（直式、橫式、方形）、幾秒、風格（3D 立體、溫馨、電影感、活力、卡點、故障、復古錄影帶、膠片、夢幻、高級質感、飄雪、簡潔、商品）、節奏快慢、轉場（閃白、甩鏡、穿越、旋轉…）、特效（震動、漏光、光斑、星光…）、濾鏡、慢慢放大、照拍攝時間排、配什麼音樂、片頭片尾寫什麼。' }));
 
   c = card('3　風格');
   c.append(h('div', { class: 'auto-styles' }, AUTO_STYLES.map(([key, name, desc]) => h('button', {
@@ -390,7 +399,7 @@ function autoPanel() {
 // ── 一句話指令：把「做成 15 秒直式短片，節奏快，配輕快的音樂，開頭寫『台南兩天一夜』」換成上面那些設定 ──
 // Claude 版讓 Claude 看照片一起決定（還能排順序、想標題）；獨立網址用關鍵字判斷
 const AUTO_CMD_EX = ['做成 15 秒直式短片，節奏快一點，配輕快的音樂，開頭寫「台南兩天一夜」', '溫馨的生日影片，每張停久一點，慢慢放大，最後寫「生日快樂」', '商品照動起來，背景模糊，加光澤，配科技感的音樂，30 秒', '照拍攝時間排，電影感，不要轉場，橫式'];
-const AUTO_SONG_FOR = { vlog: ['acoustic', 'happy'], energetic: ['edm', 'happy'], warm: ['piano', 'warm'], cinematic: ['cinema', 'epic'], clean: ['corporate', 'auto'], beat: ['edm', 'happy'], glitch: ['hiphop', 'mystery'], retro: ['lofi', 'chill'], film: ['acoustic', 'warm'], dreamy: ['piano', 'touch'], luxury: ['cinema', 'chill'], winter: ['piano', 'warm'] };
+const AUTO_SONG_FOR = { vlog: ['acoustic', 'happy'], energetic: ['edm', 'happy'], warm: ['piano', 'warm'], cinematic: ['cinema', 'epic'], clean: ['corporate', 'auto'], beat: ['edm', 'happy'], glitch: ['hiphop', 'mystery'], retro: ['lofi', 'chill'], film: ['acoustic', 'warm'], dreamy: ['piano', 'touch'], luxury: ['cinema', 'chill'], winter: ['piano', 'warm'], photo3d: ['cinema', 'warm'] };
 function cnNum(s) {
   if (/^\d+(\.\d+)?$/.test(s)) return +s;
   const d = { 零: 0, 一: 1, 兩: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -439,6 +448,8 @@ function autoParseCmd(t) {
     r.extend = ex;
     if (r.prod && r.prod !== 'none') delete r.prod;
   }
+  // 照片變立體（3D 視差）
+  const want3d = !r.product && !r.extend && has(/3d|立體|視差|照片.{0,4}動起來/i);
   if (has(/卡點|踩點|節拍|抖音風/)) r.style = 'beat';
   else if (has(/故障|glitch|賽博|科技感的?(畫面|風)|街頭|潮流/i)) r.style = 'glitch';
   else if (has(/vhs|錄影帶|懷舊|復古風|老影片/i)) r.style = 'retro';
@@ -476,6 +487,7 @@ function autoParseCmd(t) {
   if (has(/不要(放大|縮放|晃|移動|動)|靜止|固定/)) r.kb = 'none';
   else if (has(/拉遠|慢慢縮小|往後拉/)) r.kb = 'out';
   else if (has(/(慢慢)?(放大|推近|拉近)|zoom ?in/i) && !has(/轉場.{0,4}放大/)) r.kb = 'in';
+  if (want3d) { r.kb = '3d'; if (!r.style) r.style = 'photo3d'; }
   // 特效
   if (has(/不要特效|不用特效|沒有特效/)) r.fx = 'none';
   else if (has(/震動|晃動|抖動|手持/)) r.fx = 'shake';
@@ -522,11 +534,11 @@ async function autoAskClaude(text, sample) {
   const list = AU.items.slice(0, 10).map((it, i) => (i + 1) + '. ' + (it.kind === 'video' ? '影片' : '照片') + '（' + it.file.name + '）').join('\n');
   const prompt = '你是短影音剪輯師。使用者放了 ' + AU.items.length + ' 個素材（附上前 ' + imgs.filter(Boolean).length + ' 個的縮圖，順序如下）：\n' + list +
     '\n\n使用者的要求：「' + text + '」\n\n請決定剪輯設定，只回覆 JSON，不知道的欄位填 null：\n' +
-    '{"style":"vlog|energetic|warm|cinematic|beat|glitch|retro|film|dreamy|luxury|winter|clean（beat 動感卡點、glitch 潮流故障、retro 復古錄影帶、film 膠片紀錄、dreamy 夢幻柔光、luxury 高級質感、winter 冬日飄雪）",'
+    '{"style":"vlog|energetic|warm|cinematic|beat|glitch|retro|film|dreamy|luxury|winter|photo3d|clean（photo3d 3D 立體相冊、beat 動感卡點、glitch 潮流故障、retro 復古錄影帶、film 膠片紀錄、dreamy 夢幻柔光、luxury 高級質感、winter 冬日飄雪）",'
     + '"aspect":"9:16|16:9|1:1|4:5","length":秒數,"pace":每段長短倍數 0.6~1.6,' +
     '"order":[素材編號依播放順序，從 1 開始，全部都要列出],"trans":"none|fade|slide|push|up|zoom|wipe|flash|blur|whip|zoomthru|spin|circle|blinds|glitch|burn|mix（flash 閃白、whip 甩鏡、zoomthru 穿越、burn 漏光；使用者沒指定就填 null，照風格）",' +
     '"fx":"none|shake|pulse|glitch|vhs|grain|leak|dream|bokeh|sparkle|snow|bars 或 null（特效：shake 震動、pulse 節拍縮放、glitch 故障閃爍、vhs 復古錄影帶、grain 膠片顆粒、leak 漏光、dream 夢幻柔光、bokeh 光斑、sparkle 星光、snow 飄雪、bars 電影黑邊；使用者沒指定就填 null，照風格）",' + '"filter":"none|fresh|warm|cool|japan|film|vintage|bw|vivid|sweet",' +
-    '"kb":"in|out|none（鏡頭慢慢放大／拉遠／不動）","title":"片頭字（使用者有要求或很適合才填，12 字內）","ending":"片尾字",' +
+    '"kb":"in|out|none|3d（鏡頭慢慢放大／拉遠／不動／3d＝AI 讓照片變立體，使用者說立體、3D、照片動起來時用）","title":"片頭字（使用者有要求或很適合才填，12 字內）","ending":"片尾字",' +
     '"music":{"style":"pop|lofi|cinema|edm|acoustic|piano|corporate|hiphop|jazz|chinese|kids|rock","mood":"happy|warm|chill|touch|epic|mystery|sad"} 或 "none"（使用者說不要音樂）或 null（沒提到）,' +
     '"product":"none|float|depth|shine（素材是商品照、或使用者要商品動起來時用：float 去背浮在乾淨背景上、depth 背景模糊分層移動、shine 只加光澤掃過；不是商品就填 none）",' +
     '"extend":{"closed":收合（未伸縮）那張的編號,"open":展開（伸縮後）那張的編號,"dir":"left|right（從哪一邊拉出來，看使用者說的或展開照片裡多出來的是哪一邊）"} 或 null（只有使用者要伸縮家具拉開／展開的動畫才填；請看照片判斷哪張是收合的：桌面比較短、看不到滑軌的是收合）,' +
@@ -542,7 +554,7 @@ async function autoAskClaude(text, sample) {
   out.trans = pick(r.trans, AUTO_TRANS.map(x => x[0]));
   out.fx = pick(r.fx, V_FX.map(x => x[0]));
   out.filter = pick(r.filter, PRESETS.map(p => p[0]));
-  out.kb = pick(r.kb, ['in', 'out', 'none']);
+  out.kb = pick(r.kb, ['in', 'out', 'none', '3d']);
   if (typeof r.title === 'string' && r.title.trim()) out.title = r.title.trim().slice(0, 40);
   if (typeof r.ending === 'string' && r.ending.trim()) out.ending = r.ending.trim().slice(0, 40);
   if (r.music === 'none') out.music = 'none';
@@ -566,7 +578,7 @@ function autoApplyCmd(r) {
   if (r.trans) { AU.trans = r.trans; bits.push('轉場「' + AUTO_TRANS.find(x => x[0] === r.trans)[1] + '」'); }
   if (r.fx) { AU.fxSet = r.fx; bits.push(r.fx === 'none' ? '不加特效' : '特效「' + V_FX.find(f => f[0] === r.fx)[1] + '」'); }
   if (r.filter) { AU.filterSet = r.filter; bits.push('濾鏡「' + PRESETS.find(p => p[0] === r.filter)[1] + '」'); }
-  if (r.kb) { AU.kbSet = r.kb; bits.push({ in: '鏡頭慢慢放大', out: '鏡頭慢慢拉遠', none: '畫面不移動' }[r.kb]); }
+  if (r.kb) { AU.kbSet = r.kb; bits.push({ in: '鏡頭慢慢放大', out: '鏡頭慢慢拉遠', none: '畫面不移動', '3d': '照片變 3D 立體' }[r.kb]); }
   if (r.orderIdx) { AU.orderIdx = r.orderIdx; AU.order = 'added'; bits.push('重新排了順序'); }
   else if (r.order) { AU.order = r.order; bits.push({ time: '照拍攝時間排', random: '隨機排序', added: '照你排的順序' }[r.order]); }
   if (r.title) { AU.title = r.title; bits.push('片頭「' + r.title + '」'); }
@@ -578,4 +590,22 @@ function autoApplyCmd(r) {
   if (r.extend) { AU.extend = r.extend; if (AU.prod !== 'none' && !r.prod) AU.prod = 'none'; bits.push('伸縮家具' + (r.extend.dir === 'left' ? '從左邊' : '') + '拉開的動畫' + (r.extend.closed != null ? '（第 ' + (r.extend.closed + 1) + ' 張是收合的）' : '')); }
   if (r.captions != null) AU.captions = r.captions;
   return bits.join('、');
+}
+
+// 剪好之後（手動剪輯右側最上面）：一排模板，點一下就用同樣的素材、指令、配樂重新剪（像小影一樣換模板）
+function autoTemplateStrip(root) {
+  const first = AU.items.find(it => it.kind === 'image'), sec = h('div', { class: 'tpl-strip' });
+  root.append(h('h3', { class: 'tpl-title', text: '換個模板' }), sec);
+  for (const [key, name, , st] of AUTO_STYLES) {
+    const css = clipFilter({ filter: st.filter }).css;
+    const pic = first ? h('img', { src: first.url, alt: '', draggable: 'false', style: 'filter:' + (css === 'none' ? 'none' : css) }) : h('span', { class: 'tpl-ph' });
+    sec.append(h('button', { class: 'tpl', 'aria-pressed': String(AU.style === key), disabled: AU.busy ? '' : null, title: name, onclick: () => autoQuickStyle(key) }, pic, h('span', { text: name })));
+  }
+  const on = sec.querySelector('[aria-pressed="true"]');
+  if (on) requestAnimationFrame(() => { const a = sec.getBoundingClientRect(), b = on.getBoundingClientRect(); sec.scrollLeft += b.left - a.left - (a.width - b.width) / 2; });
+}
+async function autoQuickStyle(key) {
+  if (AU.busy || (key === AU.style && AU.trans === 'style' && AU.fx === 'style')) return;
+  AU.style = key; AU.trans = 'style'; AU.fx = 'style'; AU.quick = true;
+  try { await runAutoEdit(); } finally { AU.quick = false; if (typeof vPanel === 'function') vPanel(); }
 }

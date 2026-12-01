@@ -32,6 +32,8 @@ function prodTopRun(P) {
 async function prodPrepareExtend(c) {
   const dir = c.extDir === 'left' ? 'left' : 'right';
   if (c.extData && c.extData.dir === dir) return c.extData;
+  const ec = EXT_CACHE.get(c.el);
+  if (ec && ec.dir === dir) return (c.extData = ec);
   const P = await prodPrepare(c);
   if (!P) return null;
   const cut = P.cut, bw = cut.width, bh = cut.height;
@@ -137,6 +139,7 @@ async function prodPrepareExtend(c) {
   if (pk < 1) { const q = mk(Math.round(W * pk), Math.round(H * pk)), qx = q.getContext('2d'); qx.imageSmoothingQuality = 'high'; qx.drawImage(pl, 0, 0, q.width, q.height); pl = q; }
   prodTopRun(P);
   c.extData = { dir, seam, slope, leftCut, rightCut, plate: pl, maxD: (P.box.w / 1.08) * 0.3 };
+  EXT_CACHE.set(c.el, c.extData);
   return c.extData;
 }
 // 伸縮拉開這一段在某個進度的取景：{s, ox, oy}（照片縮放倍率與左上角位置）
@@ -194,12 +197,15 @@ function prodDrawExtend(ctx, c, local, W, H, css) {
 }
 
 // 找出商品、裁出去背的商品和背景（每張照片做一次）
+// 同一張照片的結果依照片本身記住：換模板重剪時片段是新的，但不用再去背一次
+const PROD_CACHE = new WeakMap(), EXT_CACHE = new WeakMap();
 async function prodPrepare(c) {
   if (c.prodData) return c.prodData;
+  if (PROD_CACHE.has(c.el)) return (c.prodData = PROD_CACHE.get(c.el));
   const src = c.el, W = src.width, H = src.height;
   const mask = prodCleanMask(await aiMatte(src, PX.model));
   const box = productBox(mask, W, H);
-  if (!box || box.w * box.h < W * H * 0.01 || box.w * box.h > W * H * 0.92) return null;
+  if (!box || box.w * box.h < W * H * 0.01 || box.w * box.h > W * H * 0.92) { PROD_CACHE.set(c.el, null); return null; }
   // 去背的商品：只裁商品附近，省記憶體
   const pad = Math.round(Math.max(box.w, box.h) * 0.04), bx = Math.max(0, Math.floor(box.x - pad)), by = Math.max(0, Math.floor(box.y - pad));
   const bw = Math.min(W - bx, Math.ceil(box.w + pad * 2)), bh = Math.min(H - by, Math.ceil(box.h + pad * 2));
@@ -222,6 +228,7 @@ async function prodPrepare(c) {
   slx.drawImage(cut, sp, sp, bw * sk, bh * sk); slx.globalCompositeOperation = 'source-in'; slx.fillStyle = 'rgba(0,0,0,0.55)'; slx.fillRect(0, 0, sil.width, sil.height);
   const shadow = blurCanvas(sil, sp * 0.45);
   c.prodData = { cut, box: { x: bx, y: by, w: bw, h: bh }, blur, hue, sat, shadow, shadowPad: sp / sk };
+  PROD_CACHE.set(c.el, c.prodData);
   return c.prodData;
 }
 // 去背後留下的零碎小塊（背景的線條、斑點）去掉：只留跟最大那塊差不多大的區塊
