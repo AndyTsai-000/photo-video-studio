@@ -72,7 +72,7 @@ function clipFilter(c) {
   if (c.s) s += ' saturate(' + (1 + c.s / 100) + ')';
   return { css: s.trim() || 'none', overlay: preset[3] };
 }
-const V_TRANS = [['none', '無'], ['fade', '淡化'], ['slide', '滑入'], ['push', '推移'], ['zoom', '放大'], ['wipe', '擦除']];
+const V_TRANS = [['none', '無'], ['fade', '淡化'], ['slide', '滑入'], ['push', '推移'], ['up', '上推'], ['zoom', '放大'], ['wipe', '擦除'], ['flash', '閃白'], ['blur', '模糊'], ['whip', '甩鏡'], ['zoomthru', '穿越'], ['spin', '旋轉'], ['circle', '圓形展開'], ['blinds', '百葉窗'], ['glitch', '故障'], ['burn', '漏光']];
 const V_TEXT_ANIM = [['fade', '淡入'], ['up', '上滑'], ['pop', '彈出'], ['type', '打字'], ['none', '無']];
 const TRANS_DUR = 0.6;
 const easeOut = p => 1 - Math.pow(1 - p, 3);
@@ -100,6 +100,7 @@ function drawClip(ctx, c, local, W, H) {
     g.restore();
   };
   ctx.save();
+  if ((c.fx === 'shake' || c.fx === 'pulse') && typeof fxPre === 'function') fxPre(ctx, c, local, W, H);   // 特效：震動、節拍縮放
   // 開頭淡入、結尾淡出分開設定（舊版的 fade 代表兩個都開）
   const fadeLen = Math.min(0.5, d / 2), fin = c.fadeIn || c.fade, fout = c.fadeOut || c.fade;
   if (fin || fout) ctx.globalAlpha = clamp(Math.min(fin ? local / fadeLen : 1, fout ? (d - local) / fadeLen : 1), 0, 1);
@@ -125,6 +126,7 @@ function drawClip(ctx, c, local, W, H) {
     g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,' + (c.vig / 100 * 0.85) + ')');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
+  if (c.fx && c.fx !== 'none' && c.fx !== 'shake' && c.fx !== 'pulse' && typeof fxPost === 'function') fxPost(ctx, c, local, W, H);   // 特效：疊在畫面上
   ctx.restore();
 }
 // 模糊背景：先把畫面畫進很小的畫布再放大，放大時自然變模糊。
@@ -175,13 +177,7 @@ function drawFrame() {
       }
       lx.fillStyle = '#000000'; lx.fillRect(0, 0, W, H);
       drawClip(lx, c, L.local, W, H);
-      vctx.save();
-      vctx.drawImage(prev, tr === 'push' ? -W * p : 0, 0, W, H);
-      if (tr === 'fade') { vctx.globalAlpha = p; vctx.drawImage(V.layer, 0, 0); }
-      else if (tr === 'slide' || tr === 'push') vctx.drawImage(V.layer, W * (1 - p), 0);
-      else if (tr === 'zoom') { const k = 0.6 + 0.4 * p; vctx.globalAlpha = p; vctx.drawImage(V.layer, (W - W * k) / 2, (H - H * k) / 2, W * k, H * k); }
-      else if (tr === 'wipe') { const ww = Math.max(1, W * p); vctx.drawImage(V.layer, 0, 0, ww, H, 0, 0, ww, H); }
-      vctx.restore();
+      transDraw(vctx, prev, V.layer, tr, L.local / T, W, H);
     }
   }
   if (V.overlays.length) drawOverlays(vctx, W, H);
@@ -494,7 +490,7 @@ function thumbOf(src, sw, sh) {
   try { return c.toDataURL('image/jpeg', 0.6); } catch (e) { return ''; }
 }
 function newClip(kind, el, name, dur, thumb) {
-  return { id: ++vid, kind, el, name, srcDur: dur, in: 0, out: dur, speed: 1, vol: 1, filter: 'none', b: 0, c: 0, s: 0, fit: 'cover', rot: 0, flip: false, zoom: 1, fade: false, fadeIn: false, fadeOut: false, trans: 'none', kb: 'none', vig: 0, thumb, file: null, capOn: true, cap: { pos: 'bottom', size: 6, color: '#ffffff' } };
+  return { id: ++vid, kind, el, name, srcDur: dur, in: 0, out: dur, speed: 1, vol: 1, filter: 'none', b: 0, c: 0, s: 0, fit: 'cover', rot: 0, flip: false, zoom: 1, fade: false, fadeIn: false, fadeOut: false, trans: 'none', kb: 'none', vig: 0, fx: 'none', thumb, file: null, capOn: true, cap: { pos: 'bottom', size: 6, color: '#ffffff' } };
 }
 async function addVideoFile(f) {
   const v = document.createElement('video');
@@ -854,11 +850,18 @@ function vPanel() {
           h('button', { class: 'btn danger', text: '刪除字幕', onclick: () => { V.texts = V.texts.filter(t => !(t.clip === clip.id && t.auto)); refresh(); vPanel(); } })));
       } else el.append(h('button', { class: 'btn wide', text: '聽聲音自動產生字幕', onclick: () => queueCaptions(clip) }));
     }
-    el = group(root, 'clip.trans', '轉場與鏡頭');
+    el = group(root, 'clip.trans', '轉場' + (clip.trans && clip.trans !== 'none' && V.clips[0] !== clip ? '：' + V_TRANS.find(x => x[0] === clip.trans)[1] : ''));
     el.append(h('h3', { text: '轉場（從上一段進到這一段）' }));
     if (V.clips[0] === clip) el.append(h('p', { text: '第一個片段前面沒有畫面，不需要轉場。' }));
-    else chips(el, V_TRANS, clip.trans || 'none', v => { clip.trans = v; });
-    el.append(h('h3', { text: '鏡頭' }));
+    else {
+      chips(el, V_TRANS, clip.trans || 'none', v => { clip.trans = v; vCommit(); });
+      el.append(h('button', { class: 'btn', text: '套用到全部片段', onclick: () => { V.clips.forEach((x, i) => { if (i) x.trans = clip.trans || 'none'; }); vCommit(); toast('全部片段的轉場都換成「' + V_TRANS.find(x => x[0] === (clip.trans || 'none'))[1] + '」'); } }));
+    }
+    el = group(root, 'clip.fx', '特效' + (clip.fx && clip.fx !== 'none' ? '：' + V_FX.find(f => f[0] === clip.fx)[1] : ''));
+    chips(el, V_FX, clip.fx || 'none', v => { clip.fx = v; vCommit(); drawFrame(); vPanel(); });
+    el.append(h('p', { class: 'hint', text: '疊在這一段上的動態效果，預覽和匯出都看得到。' }));
+    if (V.clips.length > 1) el.append(h('button', { class: 'btn', text: '套用到全部片段', onclick: () => { for (const x of V.clips) x.fx = clip.fx || 'none'; vCommit(); drawFrame(); toast('全部片段都換成「' + V_FX.find(f => f[0] === (clip.fx || 'none'))[1] + '」'); } }));
+    el = group(root, 'clip.kb', '鏡頭');
     chips(el, [['none', '不動'], ['in', '緩慢推近'], ['out', '緩慢拉遠']], clip.kb || 'none', v => { clip.kb = v; drawFrame(); });
     if (typeof prodClipPanel === 'function') prodClipPanel(root, clip);
     el = group(root, 'clip.filter', '濾鏡與色彩');
@@ -1535,7 +1538,7 @@ function elId(el) {
   return elIds.get(el);
 }
 function vKey() {
-  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod]), V.texts, V.aspect]);
+  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx]), V.texts, V.aspect]);
 }
 function vCommit() {
   const k = vKey();

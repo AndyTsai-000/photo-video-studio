@@ -2,28 +2,41 @@
 // 這裡的「智能」是規則加分析：聽聲音挑影片裡最有內容的片段、抓配樂節拍來決定每段長度、
 // 依風格套轉場／濾鏡／鏡頭推移。不是生成式 AI，不會憑空產生畫面。
 const AUTO_STYLES = [
-  ['vlog', '旅行 Vlog', '節奏適中，滑入與淡化交替，色調清新', { d: [2, 3], trans: ['slide', 'fade', 'push'], filter: 'fresh', kb: 'alt', vig: 0, anim: 'up' }],
-  ['energetic', '活力快剪', '每段很短、切換快，顏色鮮豔，適合運動、派對', { d: [1.2, 2], trans: ['push', 'zoom', 'slide', 'wipe'], filter: 'vivid', kb: 'alt', vig: 0, anim: 'pop' }],
-  ['warm', '溫馨回憶', '每段停留久一點，慢慢推近，暖色調，適合家庭、紀念', { d: [3, 4], trans: ['fade'], filter: 'warm', kb: 'alt', vig: 20, anim: 'fade' }],
-  ['cinematic', '電影感', '膠片色調加暗角，淡化轉場，沉穩', { d: [2.8, 3.6], trans: ['fade', 'zoom'], filter: 'film', kb: 'in', vig: 45, anim: 'fade' }],
+  ['vlog', '旅行 Vlog', '節奏適中，滑入、上推、淡化交替，色調清新', { d: [2, 3], trans: ['slide', 'fade', 'up', 'push'], filter: 'fresh', kb: 'alt', vig: 0, anim: 'up' }],
+  ['energetic', '活力快剪', '每段很短，閃白、甩鏡快速切換，畫面跟著震動，適合運動、派對', { d: [1.2, 2], trans: ['whip', 'flash', 'push', 'zoom'], filter: 'vivid', kb: 'alt', vig: 0, anim: 'pop', fx: ['shake', 'none'] }],
+  ['warm', '溫馨回憶', '每段停留久一點，慢慢推近，暖色漏光，適合家庭、紀念', { d: [3, 4], trans: ['fade', 'burn'], filter: 'warm', kb: 'alt', vig: 20, anim: 'fade', fx: 'leak' }],
+  ['cinematic', '電影感', '膠片色調、電影黑邊加暗角，沉穩', { d: [2.8, 3.6], trans: ['fade', 'blur', 'burn'], filter: 'film', kb: 'in', vig: 45, anim: 'fade', fx: 'bars' }],
+  ['beat', '動感卡點', '跟著節拍跳動，穿越、旋轉、閃白轉場，適合短影音', { d: [0.9, 1.4], trans: ['zoomthru', 'flash', 'spin', 'whip'], filter: 'vivid', kb: 'none', vig: 0, anim: 'pop', fx: 'pulse' }],
+  ['glitch', '潮流故障', '畫面不時故障閃爍，紅藍分離，適合潮流、街頭、科技', { d: [1.3, 2], trans: ['glitch', 'whip', 'flash'], filter: 'cool', kb: 'alt', vig: 10, anim: 'pop', fx: 'glitch' }],
+  ['retro', '復古錄影帶', 'VHS 掃描線和色偏，像老錄影帶，適合懷舊、生活紀錄', { d: [2.2, 3], trans: ['blinds', 'glitch', 'fade'], filter: 'vintage', kb: 'alt', vig: 25, anim: 'type', fx: 'vhs' }],
+  ['film', '膠片紀錄', '膠片顆粒、刮痕和漏光，像底片拍的，適合旅行、人像', { d: [2.5, 3.2], trans: ['burn', 'fade'], filter: 'film', kb: 'alt', vig: 30, anim: 'fade', fx: 'grain' }],
+  ['dreamy', '夢幻柔光', '柔焦光暈加漂浮光斑，模糊、圓形轉場，適合婚禮、女孩日常', { d: [2.8, 3.6], trans: ['blur', 'circle', 'fade'], filter: 'sweet', kb: 'in', vig: 0, anim: 'fade', fx: ['dream', 'bokeh'] }],
+  ['luxury', '高級質感', '慢節奏，星光閃爍、模糊轉場，適合商品、空間、精品', { d: [3, 4], trans: ['blur', 'fade', 'circle'], filter: 'film', kb: 'in', vig: 30, anim: 'fade', fx: 'sparkle' }],
+  ['winter', '冬日飄雪', '冷色調加飄雪，適合聖誕、冬天出遊', { d: [2.5, 3.2], trans: ['fade', 'blur'], filter: 'cool', kb: 'alt', vig: 15, anim: 'fade', fx: 'snow' }],
   ['clean', '簡潔', '不加濾鏡和轉場，只把素材乾淨地接起來', { d: [2.5, 3], trans: ['none'], filter: 'none', kb: 'none', vig: 0, anim: 'none' }]
 ];
 const AU = {
   items: [], style: 'vlog', trans: 'style', aspect: '9:16', length: 'auto', order: 'added',
   music: null, musicMeta: null, beat: true, title: '', ending: '', audio: 'low', captions: true, busy: false,
-  prod: 'none', extend: null, cmd: '', cmdNote: '', pace: 1, filterSet: null, kbSet: null, songReq: null, orderIdx: null
+  prod: 'none', extend: null, fx: 'style', fxSet: null, cmd: '', cmdNote: '', pace: 1, filterSet: null, kbSet: null, songReq: null, orderIdx: null
 };
 
 // 轉場：跟著風格、全部同一種、或每段隨機換（不會連續兩段一樣）
-const AUTO_TRANS = [['style', '跟著風格'], ['none', '不要轉場'], ['fade', '淡化'], ['slide', '滑入'], ['push', '推移'], ['zoom', '放大'], ['wipe', '擦除'], ['mix', '每段隨機']];
+const AUTO_TRANS = [['style', '跟著風格'], ['mix', '每段隨機'], ['none', '不要轉場']].concat(V_TRANS.filter(x => x[0] !== 'none'));
+// 特效：跟著風格、不要、或全部同一種
+const AUTO_FX = [['style', '跟著風格']].concat(V_FX);
+function autoFxFor(i, st) {
+  const v = AU.fxSet || (AU.fx !== 'style' ? AU.fx : st.fx || 'none');
+  return Array.isArray(v) ? v[i % v.length] : v;
+}
 function autoTransFor(i, st, prev) {
   if (!i) return 'none';
   if (AU.trans === 'style') return st.trans[(i - 1) % st.trans.length];
   if (AU.trans !== 'mix') return AU.trans;
-  const pool = ['fade', 'slide', 'push', 'zoom', 'wipe'].filter(t => t !== prev);
+  const pool = V_TRANS.map(x => x[0]).filter(t => t !== 'none' && t !== prev);
   return pool[Math.floor(Math.random() * pool.length)];
 }
-try { const t = localStorage.getItem('autoTrans'); if (t && AUTO_TRANS.some(x => x[0] === t)) AU.trans = t; } catch (e) { /* 略過 */ }
+try { const t = localStorage.getItem('autoTrans'); if (t && AUTO_TRANS.some(x => x[0] === t)) AU.trans = t; const f = localStorage.getItem('autoFx'); if (f && AUTO_FX.some(x => x[0] === f)) AU.fx = f; } catch (e) { /* 略過 */ }
 function addAutoFiles(files) {
   let skipped = 0;
   for (const f of files) {
@@ -105,7 +118,7 @@ async function runAutoEdit() {
     const said = autoApplyCmd(r);
     AU.cmdNote = (r.summary ? r.summary + '（' : '') + (said ? 'AI 理解成：' + said : '這句話裡沒有找到可以設定的項目，照下面選的設定剪') + (r.summary ? '）' : '');
     autoPanel();
-  } else { AU.extend = null; AU.pace = 1; AU.filterSet = null; AU.kbSet = null; AU.songReq = null; AU.orderIdx = null; AU.cmdNote = ''; }
+  } else { AU.extend = null; AU.fxSet = null; AU.pace = 1; AU.filterSet = null; AU.kbSet = null; AU.songReq = null; AU.orderIdx = null; AU.cmdNote = ''; }
   const st = AUTO_STYLES.find(s => s[0] === AU.style)[3], sttWas = STT.auto, skipped = [];
   try {
     pause();
@@ -181,6 +194,7 @@ async function runAutoEdit() {
       c.filter = AU.filterSet || st.filter; c.vig = st.vig;
       c.trans = autoTransFor(i, st, i ? out[i - 1].trans : 'none');
       c.kb = AU.kbSet || (st.kb === 'alt' ? (i % 2 ? 'out' : 'in') : st.kb);
+      c.fx = autoFxFor(i, st);
       // 直式素材放進橫式畫面（或反過來）時用模糊背景補滿，不要把主體裁掉一大半
       const sw = c.kind === 'video' ? c.el.videoWidth : c.el.width, sh = c.kind === 'video' ? c.el.videoHeight : c.el.height;
       c.fit = ra !== rb && (sw >= sh) !== (ra >= rb) ? 'blur' : 'cover';
@@ -316,7 +330,7 @@ function autoPanel() {
   c.append(cmd);
   c.append(h('div', { class: 'song-ideas' }, h('span', { text: '例如：' }), AUTO_CMD_EX.map(t => h('button', { class: 'chip-mini', text: t, onclick: () => { AU.cmd = cmd.value = t; } }))));
   if (AU.cmdNote) c.append(h('p', { class: 'song-note', text: AU.cmdNote }));
-  if (!AU.cmd.trim() || !window.claude) c.append(h('p', { class: 'hint', text: window.claude ? 'Claude 會看你的照片一起決定順序和標題。' : '可以說：比例（直式、橫式、方形）、幾秒、風格（溫馨、電影感、活力、簡潔、商品）、節奏快慢、轉場、濾鏡、慢慢放大、照拍攝時間排、配什麼音樂、片頭片尾寫什麼。' }));
+  if (!AU.cmd.trim() || !window.claude) c.append(h('p', { class: 'hint', text: window.claude ? 'Claude 會看你的照片一起決定順序和標題。' : '可以說：比例（直式、橫式、方形）、幾秒、風格（溫馨、電影感、活力、卡點、故障、復古錄影帶、膠片、夢幻、高級質感、飄雪、簡潔、商品）、節奏快慢、轉場（閃白、甩鏡、穿越、旋轉…）、特效（震動、漏光、光斑、星光…）、濾鏡、慢慢放大、照拍攝時間排、配什麼音樂、片頭片尾寫什麼。' }));
 
   c = card('3　風格');
   c.append(h('div', { class: 'auto-styles' }, AUTO_STYLES.map(([key, name, desc]) => h('button', {
@@ -327,7 +341,9 @@ function autoPanel() {
   if (AU.prod !== 'none') c.append(h('p', { class: 'hint', text: '會把每張照片裡的商品去背，' + { float: '放在同色系的乾淨背景上輕輕浮動，', depth: '背景變模糊、跟商品分層移動，', shine: '照片不變，' }[AU.prod] + '再加一道光從商品表面掃過。第一次要下載約 170MB 的 AI 模型，每張照片大約要等 10～20 秒。' }));
   c.append(h('h3', { text: '轉場' }));
   chips(c, AUTO_TRANS, AU.trans, v => { AU.trans = v; try { localStorage.setItem('autoTrans', v); } catch (e) { /* 略過 */ } });
-  c.append(h('p', { class: 'hint', text: '「跟著風格」會用上面風格搭配好的轉場。剪好後也可以在手動剪輯裡點片段，個別再改。' }));
+  c.append(h('h3', { text: '特效' }));
+  chips(c, AUTO_FX, AU.fx, v => { AU.fx = v; try { localStorage.setItem('autoFx', v); } catch (e) { /* 略過 */ } });
+  c.append(h('p', { class: 'hint', text: '「跟著風格」會用上面風格搭配好的轉場和特效。剪好後也可以在手動剪輯裡點片段，個別再改。' }));
 
   c = card('4　畫面比例與長度');
   c.append(h('h3', { text: '比例' }));
@@ -371,7 +387,7 @@ function autoPanel() {
 // ── 一句話指令：把「做成 15 秒直式短片，節奏快，配輕快的音樂，開頭寫『台南兩天一夜』」換成上面那些設定 ──
 // Claude 版讓 Claude 看照片一起決定（還能排順序、想標題）；獨立網址用關鍵字判斷
 const AUTO_CMD_EX = ['做成 15 秒直式短片，節奏快一點，配輕快的音樂，開頭寫「台南兩天一夜」', '溫馨的生日影片，每張停久一點，慢慢放大，最後寫「生日快樂」', '商品照動起來，背景模糊，加光澤，配科技感的音樂，30 秒', '照拍攝時間排，電影感，不要轉場，橫式'];
-const AUTO_SONG_FOR = { vlog: ['acoustic', 'happy'], energetic: ['edm', 'happy'], warm: ['piano', 'warm'], cinematic: ['cinema', 'epic'], clean: ['corporate', 'auto'] };
+const AUTO_SONG_FOR = { vlog: ['acoustic', 'happy'], energetic: ['edm', 'happy'], warm: ['piano', 'warm'], cinematic: ['cinema', 'epic'], clean: ['corporate', 'auto'], beat: ['edm', 'happy'], glitch: ['hiphop', 'mystery'], retro: ['lofi', 'chill'], film: ['acoustic', 'warm'], dreamy: ['piano', 'touch'], luxury: ['cinema', 'chill'], winter: ['piano', 'warm'] };
 function cnNum(s) {
   if (/^\d+(\.\d+)?$/.test(s)) return +s;
   const d = { 零: 0, 一: 1, 兩: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -396,10 +412,12 @@ function autoParseCmd(t) {
   if (len > 0) r.length = String(Math.round(clamp(len, 5, 180)));
   // 風格
   if (has(/商品|產品|開箱|廣告|宣傳|介紹.*(店|品)|上架/)) { r.style = 'clean'; r.kb = 'in'; r.trans = 'fade'; r.product = true; r.prod = 'float'; }
-  if (has(/景深|背景模糊|背景虛化|視差|立體/)) r.prod = 'depth';
-  else if (has(/浮起|浮動|飄|白底|乾淨的?背景|背景換/)) r.prod = 'float';
-  else if (has(/光澤|閃亮|閃光|反光|亮光|掃光/)) r.prod = r.prod && /浮|白底/.test(t) ? r.prod : 'shine';
-  else if (has(/動起來|會動/) && r.product) r.prod = 'float';
+  // 商品動態只在講到商品時才用（「飄雪」的飄、「閃光」不是要商品浮起來）
+  if (r.product) {
+    if (has(/景深|背景模糊|背景虛化|視差|立體/)) r.prod = 'depth';
+    else if (has(/浮起|浮動|飄浮|白底|乾淨的?背景|背景換/)) r.prod = 'float';
+    else if (has(/光澤|閃亮|反光|亮光|掃光/)) r.prod = /浮|白底/.test(t) ? 'float' : 'shine';
+  }
   if (has(/不要(商品)?動態|照片不要動/)) r.prod = 'none';
   // 伸縮家具：拉開／展開的動畫；「第一張是收合的」「第二張是拉開後」
   if (has(/伸縮/) || (has(/拉出|拉開|展開|伸長|抽出|拉長|加長|變長|延長/) && has(/桌|櫃|床|沙發|椅|家具|抽屜/))) {
@@ -415,7 +433,14 @@ function autoParseCmd(t) {
     r.extend = ex;
     if (r.prod && r.prod !== 'none') delete r.prod;
   }
-  if (has(/快剪|活力|動感|熱血|運動|派對|炫|酷/)) r.style = 'energetic';
+  if (has(/卡點|踩點|節拍|抖音風/)) r.style = 'beat';
+  else if (has(/故障|glitch|賽博|科技感的?(畫面|風)|街頭|潮流/i)) r.style = 'glitch';
+  else if (has(/vhs|錄影帶|懷舊|復古風|老影片/i)) r.style = 'retro';
+  else if (has(/底片|膠片感|膠捲/)) r.style = 'film';
+  else if (has(/夢幻|柔光|浪漫/)) r.style = 'dreamy';
+  else if (has(/高級|奢華|精品|高端|質感/) && !has(/電影/)) r.style = 'luxury';
+  else if (has(/下雪|飄雪|雪景|聖誕|冬天|冬日/)) r.style = 'winter';
+  else if (has(/快剪|活力|動感|熱血|運動|派對|炫|酷/)) r.style = 'energetic';
   else if (has(/溫馨|溫暖|回憶|家人|家庭|生日|紀念|感人|感動|婚禮|寶寶|畢業/)) r.style = 'warm';
   else if (has(/電影|大片|質感|史詩|微電影/)) r.style = 'cinematic';
   else if (has(/簡潔|簡單|乾淨|不要濾鏡|原色/)) r.style = 'clean';
@@ -425,6 +450,16 @@ function autoParseCmd(t) {
   else if (has(/快一點|節奏快|快節奏|很快|快速|快剪/)) r.pace = 0.7;
   // 轉場
   if (has(/不要轉場|沒有轉場|不用轉場|直接切/)) r.trans = 'none';
+  else if (has(/閃白|閃光轉場|白閃/)) r.trans = 'flash';
+  else if (has(/甩鏡|甩動|快速甩/)) r.trans = 'whip';
+  else if (has(/穿越|衝鏡|衝進/)) r.trans = 'zoomthru';
+  else if (has(/旋轉轉場|轉場.{0,4}旋轉|轉圈/)) r.trans = 'spin';
+  else if (has(/圓形/)) r.trans = 'circle';
+  else if (has(/百葉窗/)) r.trans = 'blinds';
+  else if (has(/故障轉場|轉場.{0,4}故障/)) r.trans = 'glitch';
+  else if (has(/漏光轉場|轉場.{0,4}漏光|燒片/)) r.trans = 'burn';
+  else if (has(/模糊轉場|轉場.{0,4}模糊/)) r.trans = 'blur';
+  else if (has(/上推|往上推|向上滑/)) r.trans = 'up';
   else if (has(/淡入|淡出|淡化|漸變/)) r.trans = 'fade';
   else if (has(/滑入|滑動|滑過/)) r.trans = 'slide';
   else if (has(/推移/)) r.trans = 'push';
@@ -435,6 +470,19 @@ function autoParseCmd(t) {
   if (has(/不要(放大|縮放|晃|移動|動)|靜止|固定/)) r.kb = 'none';
   else if (has(/拉遠|慢慢縮小|往後拉/)) r.kb = 'out';
   else if (has(/(慢慢)?(放大|推近|拉近)|zoom ?in/i) && !has(/轉場.{0,4}放大/)) r.kb = 'in';
+  // 特效
+  if (has(/不要特效|不用特效|沒有特效/)) r.fx = 'none';
+  else if (has(/震動|晃動|抖動|手持/)) r.fx = 'shake';
+  else if (has(/(節拍|跟著拍子)(縮放|跳)|跳動/)) r.fx = 'pulse';
+  else if (has(/故障(特效|效果|閃)/)) r.fx = 'glitch';
+  else if (has(/掃描線/)) r.fx = 'vhs';
+  else if (has(/顆粒|刮痕|雜訊/)) r.fx = 'grain';
+  else if (has(/漏光/) && !has(/漏光轉場|轉場.{0,4}漏光/)) r.fx = 'leak';
+  else if (has(/光斑|散景|bokeh/i)) r.fx = 'bokeh';
+  else if (has(/星光|星星|閃閃|blingbling|bling/i)) r.fx = 'sparkle';
+  else if (has(/飄雪|下雪/) && r.style !== 'winter') r.fx = 'snow';
+  else if (has(/黑邊|寬銀幕/)) r.fx = 'bars';
+  else if (has(/柔焦|光暈/)) r.fx = 'dream';
   // 濾鏡
   for (const [k, label] of PRESETS) if (k !== 'none' && t.includes(label)) { r.filter = k; break; }
   if (!r.filter) { if (has(/冷色|冷冷/)) r.filter = 'cool'; else if (has(/暖色|暖暖/)) r.filter = 'warm'; else if (has(/黑白/)) r.filter = 'bw'; else if (has(/不要濾鏡|原色/)) r.filter = 'none'; }
@@ -468,8 +516,10 @@ async function autoAskClaude(text, sample) {
   const list = AU.items.slice(0, 10).map((it, i) => (i + 1) + '. ' + (it.kind === 'video' ? '影片' : '照片') + '（' + it.file.name + '）').join('\n');
   const prompt = '你是短影音剪輯師。使用者放了 ' + AU.items.length + ' 個素材（附上前 ' + imgs.filter(Boolean).length + ' 個的縮圖，順序如下）：\n' + list +
     '\n\n使用者的要求：「' + text + '」\n\n請決定剪輯設定，只回覆 JSON，不知道的欄位填 null：\n' +
-    '{"style":"vlog|energetic|warm|cinematic|clean","aspect":"9:16|16:9|1:1|4:5","length":秒數,"pace":每段長短倍數 0.6~1.6,' +
-    '"order":[素材編號依播放順序，從 1 開始，全部都要列出],"trans":"none|fade|slide|push|zoom|wipe|mix","filter":"none|fresh|warm|cool|japan|film|vintage|bw|vivid|sweet",' +
+    '{"style":"vlog|energetic|warm|cinematic|beat|glitch|retro|film|dreamy|luxury|winter|clean（beat 動感卡點、glitch 潮流故障、retro 復古錄影帶、film 膠片紀錄、dreamy 夢幻柔光、luxury 高級質感、winter 冬日飄雪）",'
+    + '"aspect":"9:16|16:9|1:1|4:5","length":秒數,"pace":每段長短倍數 0.6~1.6,' +
+    '"order":[素材編號依播放順序，從 1 開始，全部都要列出],"trans":"none|fade|slide|push|up|zoom|wipe|flash|blur|whip|zoomthru|spin|circle|blinds|glitch|burn|mix（flash 閃白、whip 甩鏡、zoomthru 穿越、burn 漏光；使用者沒指定就填 null，照風格）",' +
+    '"fx":"none|shake|pulse|glitch|vhs|grain|leak|dream|bokeh|sparkle|snow|bars 或 null（特效：shake 震動、pulse 節拍縮放、glitch 故障閃爍、vhs 復古錄影帶、grain 膠片顆粒、leak 漏光、dream 夢幻柔光、bokeh 光斑、sparkle 星光、snow 飄雪、bars 電影黑邊；使用者沒指定就填 null，照風格）",' + '"filter":"none|fresh|warm|cool|japan|film|vintage|bw|vivid|sweet",' +
     '"kb":"in|out|none（鏡頭慢慢放大／拉遠／不動）","title":"片頭字（使用者有要求或很適合才填，12 字內）","ending":"片尾字",' +
     '"music":{"style":"pop|lofi|cinema|edm|acoustic|piano|corporate|hiphop|jazz|chinese|kids|rock","mood":"happy|warm|chill|touch|epic|mystery|sad"} 或 "none"（使用者說不要音樂）或 null（沒提到）,' +
     '"product":"none|float|depth|shine（素材是商品照、或使用者要商品動起來時用：float 去背浮在乾淨背景上、depth 背景模糊分層移動、shine 只加光澤掃過；不是商品就填 none）",' +
@@ -484,6 +534,7 @@ async function autoAskClaude(text, sample) {
   if (Number.isFinite(+r.pace) && +r.pace > 0) out.pace = clamp(+r.pace, 0.6, 1.6);
   if (Array.isArray(r.order)) { const idx = r.order.map(v => Math.round(+v) - 1).filter(i => i >= 0 && i < AU.items.length); if (new Set(idx).size === idx.length && idx.length >= Math.min(AU.items.length, 10)) out.orderIdx = idx; }
   out.trans = pick(r.trans, AUTO_TRANS.map(x => x[0]));
+  out.fx = pick(r.fx, V_FX.map(x => x[0]));
   out.filter = pick(r.filter, PRESETS.map(p => p[0]));
   out.kb = pick(r.kb, ['in', 'out', 'none']);
   if (typeof r.title === 'string' && r.title.trim()) out.title = r.title.trim().slice(0, 40);
@@ -500,13 +551,14 @@ async function autoAskClaude(text, sample) {
 }
 // 把解析結果套到設定上，回傳一句說明（顯示給使用者看 AI 理解成什麼）
 function autoApplyCmd(r) {
-  AU.pace = 1; AU.filterSet = null; AU.kbSet = null; AU.songReq = null; AU.orderIdx = null; AU.extend = null;
+  AU.pace = 1; AU.filterSet = null; AU.kbSet = null; AU.songReq = null; AU.orderIdx = null; AU.extend = null; AU.fxSet = null;
   const bits = [];
   if (r.style) { AU.style = r.style; bits.push('風格「' + AUTO_STYLES.find(s => s[0] === r.style)[1] + '」'); }
   if (r.aspect) { AU.aspect = r.aspect; bits.push(r.aspect); }
   if (r.length) { AU.length = r.length; bits.push('約 ' + r.length + ' 秒'); }
   if (r.pace && Math.abs(r.pace - 1) > 0.05) { AU.pace = r.pace; bits.push(r.pace > 1 ? '每段停久一點' : '節奏加快'); }
   if (r.trans) { AU.trans = r.trans; bits.push('轉場「' + AUTO_TRANS.find(x => x[0] === r.trans)[1] + '」'); }
+  if (r.fx) { AU.fxSet = r.fx; bits.push(r.fx === 'none' ? '不加特效' : '特效「' + V_FX.find(f => f[0] === r.fx)[1] + '」'); }
   if (r.filter) { AU.filterSet = r.filter; bits.push('濾鏡「' + PRESETS.find(p => p[0] === r.filter)[1] + '」'); }
   if (r.kb) { AU.kbSet = r.kb; bits.push({ in: '鏡頭慢慢放大', out: '鏡頭慢慢拉遠', none: '畫面不移動' }[r.kb]); }
   if (r.orderIdx) { AU.orderIdx = r.orderIdx; AU.order = 'added'; bits.push('重新排了順序'); }

@@ -381,7 +381,7 @@ async function reverseClip(c) {
     STT.auto = stt;
     const nc = V.clips.pop();
     if (V.clips.length !== before) throw new Error('add');
-    Object.assign(nc, { speed: c.speed, vol: c.vol, filter: c.filter, b: c.b, c: c.c, s: c.s, fit: c.fit, rot: c.rot, flip: c.flip, zoom: c.zoom, trans: c.trans, kb: c.kb, vig: c.vig, fadeIn: c.fadeIn, fadeOut: c.fadeOut, cap: { ...c.cap }, capOn: c.capOn });
+    Object.assign(nc, { speed: c.speed, vol: c.vol, filter: c.filter, b: c.b, c: c.c, s: c.s, fit: c.fit, rot: c.rot, flip: c.flip, zoom: c.zoom, trans: c.trans, kb: c.kb, vig: c.vig, fx: c.fx, fadeIn: c.fadeIn, fadeOut: c.fadeOut, cap: { ...c.cap }, capOn: c.capOn });
     // 手動加的文字跟著反過來；自動字幕倒著念沒有意義，拿掉
     V.texts = V.texts.filter(t => {
       if (t.clip !== c.id) return true;
