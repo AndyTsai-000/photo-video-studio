@@ -956,3 +956,10 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 /* 按住看原圖：手機長按不要跳出選單、不要選到字；按住時亮起來 */
 #compareBtn { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #compareBtn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+/* 智能剪輯：「還可以說哪些？」收起來，不要一大段字 */
+.auto-can summary { cursor: pointer; font-size: 13px; color: var(--muted); list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+.auto-can summary::-webkit-details-marker { display: none; }
+.auto-can summary::before { content: "＋"; font-size: 12px; color: var(--accent); }
+.auto-can[open] summary::before { content: "－"; }
+.auto-can p { margin-top: 6px; }

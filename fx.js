@@ -67,6 +67,39 @@ function fxScanlines() {
 }
 
 // 特效（一）：畫片段之前，改變鏡頭（震動、節拍縮放）
+// 預先畫好的柔邊小圖（散景、雪花、星芒）：每格只要貼圖，畫質好又快
+const FX_SPRITES = {};
+function fxSprite(k) {
+  if (FX_SPRITES[k]) return FX_SPRITES[k];
+  const S = 128, c = mk(S, S), x = c.getContext('2d'), m = S / 2;
+  if (k.startsWith('bokeh')) {
+    const col = ['255,214,150', '255,170,196', '196,222,255', '255,240,210'][+k[5]], soft = k.endsWith('s');
+    const g = x.createRadialGradient(m, m, 0, m, m, m);
+    g.addColorStop(0, 'rgba(' + col + ',' + (soft ? 0.45 : 0.55) + ')'); g.addColorStop(soft ? 0.55 : 0.78, 'rgba(' + col + ',' + (soft ? 0.5 : 0.62) + ')');
+    g.addColorStop(soft ? 0.8 : 0.9, 'rgba(' + col + ',' + (soft ? 0.35 : 0.85) + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
+    x.fillStyle = g; x.fillRect(0, 0, S, S);
+  } else if (k === 'flake' || k === 'flakeSoft') {
+    const g = x.createRadialGradient(m, m, 0, m, m, m);
+    if (k === 'flake') { g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.45, 'rgba(255,255,255,0.95)'); g.addColorStop(0.7, 'rgba(240,248,255,0.35)'); }
+    else { g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.4, 'rgba(250,252,255,0.6)'); }
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, S, S);
+  } else if (k === 'star') {
+    let g = x.createRadialGradient(m, m, 0, m, m, m * 0.5);
+    g.addColorStop(0, 'rgba(255,255,245,1)'); g.addColorStop(0.15, 'rgba(255,246,210,0.8)'); g.addColorStop(1, 'rgba(255,220,160,0)');
+    x.fillStyle = g; x.fillRect(0, 0, S, S);
+    // 十字長光芒＋斜的短光芒
+    for (const [ang, len, w, a] of [[0, 1, 0.035, 0.95], [Math.PI / 2, 1, 0.035, 0.95], [Math.PI / 4, 0.55, 0.025, 0.5], [-Math.PI / 4, 0.55, 0.025, 0.5]]) {
+      x.save(); x.translate(m, m); x.rotate(ang);
+      g = x.createLinearGradient(-m * len, 0, m * len, 0);
+      g.addColorStop(0, 'rgba(255,250,230,0)'); g.addColorStop(0.5, 'rgba(255,252,240,' + a + ')'); g.addColorStop(1, 'rgba(255,250,230,0)');
+      x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, m * len, m * w, 0, 0, Math.PI * 2); x.fill();
+      x.restore();
+    }
+  }
+  FX_SPRITES[k] = c;
+  return c;
+}
 function fxPre(ctx, c, t, W, H) {
   if (c.fx === 'shake') {
     // 手持晃動，每秒有一下比較大的震動
@@ -124,48 +157,68 @@ function fxPost(ctx, c, t, W, H) {
     if (fxRand(fr * 3.1) < 0.35) { ctx.globalAlpha = 0.25; ctx.fillStyle = '#fff'; ctx.fillRect(fxRand(fr * 1.7) * W, 0, Math.max(1, W * 0.0015), H); }
     ctx.globalAlpha = 0.05 + fxRand(fr * 2.3) * 0.05; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   } else if (fx === 'leak') {
-    // 兩團暖色的光從邊緣慢慢飄過
+    // 底片漏光：從畫面邊緣斜斜滲進來的長條暖光，慢慢飄移、偶爾整個亮一下
     ctx.globalCompositeOperation = 'screen';
-    for (let i = 0; i < 2; i++) {
-      const ph = t * (0.18 + i * 0.07) + fxRand(seed + i) * 6, x = W * (i ? 1.05 : -0.05) + Math.sin(ph) * W * 0.25, y = H * (0.3 + 0.4 * fxRand(seed + i * 3)) + Math.cos(ph * 0.8) * H * 0.2;
-      const r = Math.max(W, H) * (0.45 + 0.1 * Math.sin(ph * 1.3)), a = 0.42 + 0.2 * Math.sin(ph * 2.1);
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, i ? 'rgba(255,90,60,' + a + ')' : 'rgba(255,170,60,' + a + ')'); g.addColorStop(0.5, i ? 'rgba(255,60,120,' + a * 0.35 + ')' : 'rgba(255,120,40,' + a * 0.35 + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    const D = Math.hypot(W, H), flare = Math.pow(Math.max(0, Math.sin(t * 0.9 + fxRand(seed) * 6)), 6);
+    const cols = [['255,150,60', '255,80,40'], ['255,70,110', '255,170,80'], ['255,210,120', '255,120,60']];
+    for (let i = 0; i < 3; i++) {
+      const ph = t * (0.16 + i * 0.05) + fxRand(seed + i) * 6, side = (i + Math.floor(fxRand(seed) * 2)) % 2;
+      const x = side ? W * (1.02 - 0.12 * Math.sin(ph)) : W * (-0.02 + 0.12 * Math.sin(ph)), y = H * (0.15 + 0.7 * ((fxRand(seed + i * 5) + t * 0.03 * (i + 1)) % 1));
+      const a = clamp(0.5 + 0.18 * Math.sin(ph * 1.7) + flare * 0.35, 0, 0.92), cc = cols[(i + Math.floor(fxRand(seed + 9) * 3)) % 3];
+      ctx.save();
+      ctx.translate(x, y); ctx.rotate((side ? -1 : 1) * (0.5 + 0.3 * Math.sin(ph * 0.6))); ctx.scale(1, 0.32);
+      const r = D * (0.42 + 0.08 * Math.sin(ph * 1.3)), g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+      g.addColorStop(0, 'rgba(255,245,220,' + a * 0.9 + ')'); g.addColorStop(0.18, 'rgba(' + cc[0] + ',' + a * 0.75 + ')');
+      g.addColorStop(0.55, 'rgba(' + cc[1] + ',' + a * 0.28 + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.restore();
     }
+    // 整體再帶一點暖色，像底片的色調
+    ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.18 + flare * 0.15; ctx.fillStyle = '#ffb070'; ctx.fillRect(0, 0, W, H);
   } else if (fx === 'dream') {
     // 柔焦光暈：縮小再放大（自然變模糊）後用「濾色」疊上去，再加一點粉色
     const sm = fxSoft(ctx.canvas, W, H, 10);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = 0.5; ctx.drawImage(sm, 0, 0, W, H);
     ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.35; ctx.fillStyle = '#ffd6e8'; ctx.fillRect(0, 0, W, H);
-  } else if (fx === 'bokeh' || fx === 'sparkle' || fx === 'snow') {
-    const n = fx === 'snow' ? 70 : fx === 'bokeh' ? 16 : 22, m = Math.min(W, H);
-    ctx.globalCompositeOperation = fx === 'snow' ? 'source-over' : 'lighter';
-    for (let i = 0; i < n; i++) {
+  } else if (fx === 'bokeh') {
+    // 散景光斑：遠、中、近三層，近的大而淡、邊緣柔，遠的小而亮；邊緣有一圈稍亮的光環（像真的鏡頭）
+    const m = Math.min(W, H);
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 26; i++) {
+      const r1 = fxRand(seed + i * 1.1), r2 = fxRand(seed + i * 2.3), r3 = fxRand(seed + i * 3.7), layer = i % 3;
+      const rr = m * [0.018, 0.04, 0.085][layer] * (0.7 + r3 * 0.6), sp = [0.012, 0.02, 0.032][layer];
+      const y = (((r2 - t * sp * (0.7 + r3)) % 1) + 1) % 1 * (H + rr * 2) - rr, x = r1 * W + Math.sin(t * (0.25 + r3 * 0.3) + i) * m * 0.03;
+      ctx.globalAlpha = [0.9, 0.65, 0.48][layer] * (0.65 + 0.35 * Math.sin(t * (0.6 + r3) + i * 2));
+      ctx.drawImage(fxSprite('bokeh' + (i % 4) + (layer === 2 ? 's' : '')), x - rr, y - rr, rr * 2, rr * 2);
+    }
+  } else if (fx === 'snow') {
+    // 飄雪：三層景深。遠的小而清楚、落得慢；近的大、模糊、落得快，跟著風左右擺
+    const m = Math.min(W, H), wind = Math.sin(t * 0.35 + fxRand(seed) * 6) * 0.04;
+    ctx.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < 140; i++) {
+      const r1 = fxRand(seed + i * 1.1), r2 = fxRand(seed + i * 2.3), r3 = fxRand(seed + i * 3.7), layer = i < 75 ? 0 : i < 120 ? 1 : 2;
+      const rr = m * [0.004, 0.008, 0.02][layer] * (0.7 + r3 * 0.6), sp = [0.05, 0.085, 0.14][layer] * (0.8 + r3 * 0.4);
+      const y = ((r2 + t * sp) % 1) * (H + rr * 4) - rr * 2;
+      const x = ((r1 + wind * (layer + 1) * t * 0.5) % 1 + 1) % 1 * W + Math.sin(t * (0.7 + r3) + i) * m * (0.01 + layer * 0.012);
+      ctx.globalAlpha = [0.75, 0.9, 0.8][layer];
+      ctx.drawImage(fxSprite(layer === 2 ? 'flakeSoft' : 'flake'), x - rr, y - rr, rr * 2, rr * 2);
+    }
+    // 冷冷的空氣感
+    ctx.globalAlpha = 0.08; ctx.fillStyle = '#dbe9ff'; ctx.fillRect(0, 0, W, H);
+  } else if (fx === 'sparkle') {
+    // 星光：十字光芒＋光暈的星星一顆一顆閃，偶爾有一顆特別亮
+    const m = Math.min(W, H);
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 26; i++) {
       const r1 = fxRand(seed + i * 1.1), r2 = fxRand(seed + i * 2.3), r3 = fxRand(seed + i * 3.7);
-      if (fx === 'snow') {
-        const sp = 0.06 + r3 * 0.1, y = ((r2 + t * sp) % 1) * (H * 1.1) - H * 0.05, x = r1 * W + Math.sin(t * (0.8 + r3) + i) * m * 0.03, rr = m * (0.003 + r3 * 0.006);
-        ctx.globalAlpha = 0.55 + r3 * 0.4; ctx.fillStyle = '#fff';
-        ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill();
-      } else if (fx === 'bokeh') {
-        const y = ((r2 - t * (0.015 + r3 * 0.02)) % 1 + 1) % 1 * H, x = r1 * W + Math.sin(t * 0.4 + i) * m * 0.02, rr = m * (0.03 + r3 * 0.06);
-        const a = 0.16 + 0.12 * Math.sin(t * (0.7 + r3) + i * 2), col = ['255,210,140', '255,170,190', '200,220,255'][i % 3];
-        const g = ctx.createRadialGradient(x, y, 0, x, y, rr);
-        g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(0.75, 'rgba(' + col + ',' + a * 0.8 + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
-        ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
-      } else {
-        // 星光：四芒星一閃一閃
-        const tw = Math.max(0, Math.sin(t * (1.6 + r3 * 2) + i * 2.7)), x = r1 * W, y = r2 * H * 0.85, rr = m * (0.012 + r3 * 0.025) * tw;
-        if (rr < 0.5) continue;
-        ctx.globalAlpha = 0.85 * tw; ctx.fillStyle = '#fffbe8';
-        ctx.beginPath();
-        for (let k = 0; k < 8; k++) { const ang = k * Math.PI / 4, L = k % 2 ? rr * 0.18 : rr; ctx.lineTo(x + Math.cos(ang) * L, y + Math.sin(ang) * L); }
-        ctx.closePath(); ctx.fill();
-        const g = ctx.createRadialGradient(x, y, 0, x, y, rr * 0.6);
-        g.addColorStop(0, 'rgba(255,255,230,0.7)'); g.addColorStop(1, 'rgba(255,255,230,0)');
-        ctx.fillStyle = g; ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
-      }
+      const tw = Math.pow(Math.max(0, Math.sin(t * (1.3 + r3 * 1.6) + i * 2.7)), 2), big = i % 9 === 0 ? 2.2 : 1;
+      const rr = m * (0.03 + r3 * 0.05) * tw * big, x = r1 * W, y = r2 * H * 0.9;
+      if (rr < 1) continue;
+      ctx.globalAlpha = Math.min(1, 0.35 + tw * 0.8);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(r1 * 0.6 - 0.3 + t * 0.15 * (r3 - 0.5));
+      ctx.drawImage(fxSprite('star'), -rr, -rr, rr * 2, rr * 2);
+      ctx.restore();
     }
   } else if (fx === 'bars') {
     // 電影黑邊：開頭 0.5 秒滑進來；橫的畫面做成 2.35:1，直的上下各留 9%
@@ -177,17 +230,32 @@ function fxPost(ctx, c, t, W, H) {
 
 // 轉場：prev = 上一段的畫面，cur = 新片段的畫面，q = 0～1 的進度（還沒加緩動）
 function transDraw(g, prev, cur, tr, q, W, H) {
-  const p = easeOut(q), bell = Math.sin(Math.PI * q);
+  // 移動類用「慢-快-慢」的曲線（專業剪輯軟體的手感），淡化用平滑曲線
+  const p = easeOut(q), bell = Math.sin(Math.PI * q), io = q < 0.5 ? 4 * q * q * q : 1 - Math.pow(-2 * q + 2, 3) / 2, sm3 = q * q * (3 - 2 * q);
   g.save();
   const full = (img, a) => { g.globalAlpha = a == null ? 1 : a; g.drawImage(img, 0, 0, W, H); };
   const scaled = (img, k, a, rot) => { g.save(); g.globalAlpha = a; g.translate(W / 2, H / 2); if (rot) g.rotate(rot); g.scale(k, k); g.drawImage(img, -W / 2, -H / 2, W, H); g.restore(); };
   switch (tr) {
-    case 'fade': full(prev); full(cur, p); break;
-    case 'slide': full(prev); g.drawImage(cur, W * (1 - p), 0); break;
-    case 'push': g.drawImage(prev, -W * p, 0, W, H); g.drawImage(cur, W * (1 - p), 0); break;
-    case 'up': g.drawImage(prev, 0, -H * p, W, H); g.drawImage(cur, 0, H * (1 - p)); break;
-    case 'zoom': { full(prev); const k = 0.6 + 0.4 * p; g.globalAlpha = p; g.drawImage(cur, (W - W * k) / 2, (H - H * k) / 2, W * k, H * k); break; }
-    case 'wipe': { full(prev); const ww = Math.max(1, W * p); g.drawImage(cur, 0, 0, ww, H, 0, 0, ww, H); break; }
+    case 'fade': full(prev); full(cur, sm3); break;
+    case 'slide': {
+      // 新畫面滑進來，舊畫面稍微往後退、變暗一點，比較有層次
+      g.drawImage(prev, -W * 0.3 * io, 0, W, H); g.globalAlpha = 0.4 * io; g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1; g.drawImage(cur, W * (1 - io), 0, W, H); break;
+    }
+    case 'push': g.drawImage(prev, -W * io, 0, W, H); g.drawImage(cur, W * (1 - io), 0, W, H); break;
+    case 'up': g.drawImage(prev, 0, -H * io, W, H); g.drawImage(cur, 0, H * (1 - io), W, H); break;
+    case 'zoom': { full(prev); const k = 0.7 + 0.3 * io; g.globalAlpha = sm3; g.drawImage(cur, (W - W * k) / 2, (H - H * k) / 2, W * k, H * k); break; }
+    case 'wipe': {
+      // 擦除：邊緣是柔的，不是一刀切
+      full(prev);
+      const fe = W * 0.08, x = -fe + (W + fe * 2) * io, t2 = fxCanvas('tw', W, H), tg = t2.getContext('2d');
+      tg.globalCompositeOperation = 'copy'; tg.drawImage(cur, 0, 0, W, H);
+      tg.globalCompositeOperation = 'destination-in';
+      const gr = tg.createLinearGradient(x - fe, 0, x, 0); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      tg.fillStyle = gr; tg.fillRect(0, 0, W, H); tg.globalCompositeOperation = 'source-over';
+      g.drawImage(t2, 0, 0);
+      break;
+    }
     case 'flash': {
       // 閃白：中間整個變白，白光退去時已經是新畫面
       full(q < 0.5 ? prev : cur);
@@ -204,29 +272,48 @@ function transDraw(g, prev, cur, tr, q, W, H) {
     }
     case 'whip': {
       // 甩鏡：快速橫甩，帶動態模糊的拖影
-      const x0 = -W * p, x1 = W * (1 - p), sm = W * 0.05 * bell;
-      for (let i = -2; i <= 2; i++) { g.globalAlpha = i ? 0.22 : 1; g.drawImage(prev, x0 + i * sm, 0, W, H); g.drawImage(cur, x1 + i * sm, 0, W, H); }
+      // 先畫清楚的兩個畫面，再把整張橫向壓扁後拉回原寬：只有橫向變模糊，跟真的甩鏡頭一樣
+      g.drawImage(prev, -W * io, 0, W, H); g.drawImage(cur, W * (1 - io), 0, W, H);
+      // 一次縮太多會漏掉像素、變成一格一格的；改成每次寬度減半（每次都是兩欄平均），縮到夠小再一次拉回原寬
+      const target = W / (1 + 40 * bell * bell);
+      if (target < W * 0.9) {
+        const bh = Math.max(4, Math.round(H / 2)), A = fxCanvas('wh', W, bh), B = fxCanvas('wh2', W, bh);
+        let src = g.canvas, sw = W, sh = H, dst = A;
+        while (sw / 2 >= target || src === g.canvas) {
+          const nw = Math.max(2, Math.round(src === g.canvas ? Math.max(target, W / 2) : sw / 2)), dx = dst.getContext('2d');
+          dx.imageSmoothingEnabled = true; dx.imageSmoothingQuality = 'medium'; dx.globalCompositeOperation = 'copy';
+          dx.drawImage(src, 0, 0, sw, sh, 0, 0, nw, bh);
+          src = dst; sw = nw; sh = bh; dst = dst === A ? B : A;
+          if (nw <= target + 1) break;
+        }
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.globalAlpha = 1;
+        g.drawImage(src, 0, 0, sw, sh, 0, 0, W, H);
+      }
       break;
     }
     case 'spin': {
       // 旋轉：舊畫面轉著放大淡出，新畫面轉著縮回來
-      g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-      if (q < 0.5) scaled(prev, 1 + q * 1.6, 1, q * 2 * Math.PI * 0.5);
-      else scaled(cur, 1 + (1 - q) * 1.6, 1, -(1 - q) * 2 * Math.PI * 0.5);
+      // 轉的時候放大到剛好蓋滿畫面，四個角不會露出黑色
+      const qq = q < 0.5 ? io : 1 - io, a = (q < 0.5 ? 1 : -1) * qq * Math.PI * 0.5, img = q < 0.5 ? prev : cur;
+      const cover = Math.abs(Math.cos(a)) + Math.abs(Math.sin(a)) * Math.max(W / H, H / W);
+      for (let k = 0; k < 4; k++) scaled(img, cover * (1 + qq * 0.5) * (1 + k * 0.025 * bell), k ? 0.3 / k : 1, a - k * 0.04 * bell * Math.sign(a || 1));
       break;
     }
     case 'circle': {
       // 圓形展開：從中間一個圓慢慢放大
       full(prev);
-      g.beginPath(); g.arc(W / 2, H / 2, Math.hypot(W, H) / 2 * p, 0, Math.PI * 2); g.clip();
-      full(cur);
+      const rr = Math.hypot(W, H) / 2 * io;
+      g.save(); g.beginPath(); g.arc(W / 2, H / 2, rr, 0, Math.PI * 2); g.clip(); full(cur); g.restore();
+      // 圓的邊緣一圈淡淡的亮光
+      g.globalAlpha = 0.5 * bell; g.strokeStyle = '#fff'; g.lineWidth = Math.max(2, Math.min(W, H) * 0.006);
+      g.beginPath(); g.arc(W / 2, H / 2, rr, 0, Math.PI * 2); g.stroke();
       break;
     }
     case 'zoomthru': {
       // 穿越：鏡頭衝進舊畫面，從新畫面裡退出來，帶拖影
-      const img = q < 0.5 ? prev : cur, k = 1 + Math.pow(q < 0.5 ? q * 2 : (1 - q) * 2, 2) * 1.6;
-      full(img);
-      for (const [m, a] of [[1, 1], [1.04, 0.35], [1.09, 0.25]]) scaled(img, k * m, a);
+      const img = q < 0.5 ? prev : cur, k = 1 + Math.pow(q < 0.5 ? q * 2 : (1 - q) * 2, 2) * 1.6, N = 7;
+      // 放射狀動態模糊：一層一層放大的畫面取平均
+      for (let i = 0; i < N; i++) scaled(img, k * (1 + i * 0.035 * bell), 1 / (i + 1));
       g.globalAlpha = bell * 0.25; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
       break;
     }

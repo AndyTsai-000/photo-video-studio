@@ -28,14 +28,14 @@ const PRESETS = [
   ['film', '膠片', { contrast: .15, fade: .25, saturation: -.1, temp: .12 }],
   ['vintage', '復古', { sepia: .55, contrast: .05, fade: .2 }],
   ['bw', '黑白', { mono: 1, contrast: .15 }],
-  ['drama', '戲劇', { contrast: .4, saturation: -.2, shadows: -.2, highlights: .1 }],
-  ['vivid', '鮮豔', { saturation: .45, contrast: .15 }],
+  ['drama', '戲劇', { contrast: .35, saturation: -.2, shadows: -.1, highlights: -.15 }],
+  ['vivid', '鮮豔', { saturation: .35, contrast: .15, highlights: -.1 }],
   ['sweet', '甜美', { tint: .18, brightness: .1, saturation: .1, fade: .12, temp: .08 }],
   ['night', '夜景', { temp: -.2, contrast: .25, shadows: .2, saturation: .15 }],
   ['mocha', '摩卡', { sepia: .25, contrast: .1, saturation: -.15, temp: .1 }],
   ['mint', '薄荷', { tint: -.2, temp: -.1, fade: .15, brightness: .05 }],
   ['sunset', '夕陽', { temp: .3, tint: .15, saturation: .2, contrast: .1 }],
-  ['neon', '霓虹', { hue: -18, saturation: .4, contrast: .2, tint: .2, temp: -.2 }],
+  ['neon', '霓虹', { hue: -18, saturation: .3, contrast: .2, tint: .2, temp: -.2, highlights: -.15 }],
   ['grey', '灰調', { saturation: -.4, fade: .35, contrast: -.05 }],
   ['hdr', 'HDR', { shadows: .5, highlights: -.4, contrast: .2, saturation: .2 }]
 ];
@@ -170,12 +170,18 @@ function buildStage(a) {
   const c = g('contrast') >= 0 ? 1 + g('contrast') * 1.5 : 1 + g('contrast') * 0.8;
   const hl = g('highlights') * 0.3, sh = g('shadows') * 0.3, fd = g('fade');
   const kr = 1 + g('temp') * 0.18 + g('tint') * 0.06, kg = 1 - g('tint') * 0.12, kb = 1 - g('temp') * 0.18 + g('tint') * 0.06;
+  // 加對比用平滑的 S 曲線（不會把亮部直接切成白、暗部切成黑）；最亮的一段再柔和地收住，天空、白牆保留層次
+  const ck = g('contrast'), sCurve = x => (x < 0.5 ? 2 * x * x : 1 - 2 * (1 - x) * (1 - x));
+  const shoulder = x => (x <= 0.82 ? x : 0.82 + 0.18 * (1 - Math.exp(-(x - 0.82) / 0.18)));
+  const toe = x => (x >= 0.06 ? x : 0.06 * Math.exp((x - 0.06) / 0.06));
   for (let i = 0; i < 256; i++) {
     let v = i / 255 * ex + b;
-    v = (v - 0.5) * c + 0.5;
+    if (ck > 0) { const x = clamp(v, 0, 1); v = v + Math.min(1, ck * 2) * (sCurve(x) - x) + Math.max(0, ck - 0.5) * 0.6 * (v - 0.5); }
+    else v = (v - 0.5) * c + 0.5;
     const vc = clamp(v, 0, 1);
     v += sh * (1 - vc) * (1 - vc) + hl * vc * vc;
     v = v * (1 - 0.25 * fd) + 0.12 * fd;
+    v = toe(shoulder(v));
     lr[i] = v * kr * 255; lg[i] = v * kg * 255; lb[i] = v * kb * 255;
   }
   let m = IDENT;
@@ -748,6 +754,8 @@ function requestRender() {
     else renderPhoto(PV, Math.min(2400, PREVIEW_MAX * P.zoom), { raw: P.compare });
     fit(PV, P.zoom);
     $('#photoInfo').textContent = P.base.width + ' × ' + P.base.height + ' 像素';
+    // 已經是最小／最大時，按鈕變灰，不會看起來像按了沒反應
+    $('#zoomOut').disabled = P.zoom <= 1; $('#zoomIn').disabled = P.zoom >= 4;
   });
 }
 

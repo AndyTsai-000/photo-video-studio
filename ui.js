@@ -12,7 +12,6 @@ const QUICK = [
   ['video', 'reframe', '智慧直式裁切', '<rect x="7.5" y="3" width="9" height="18" rx="2"/><path d="M3 8v8M21 8v8"/><circle cx="12" cy="10" r="2"/>'],
   ['video', 'sep', '人聲分離', '<path d="M4 12h2l2-5 3 10 3-12 3 9 2-2h1"/>'],
   ['video', 'dn', '人聲降噪', '<path d="M3 12h3l3-7v14l-3-7"/><path d="M14 9.5a3.5 3.5 0 0 1 0 5M17 7a7 7 0 0 1 0 10"/>'],
-  ['video', 'over', '畫中畫綠幕', '<rect x="3" y="4.5" width="18" height="15" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1.2"/>']
 ];
 function quickVideoAction(k) {
   const vids = V.clips.filter(c => c.kind === 'video');

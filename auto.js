@@ -342,7 +342,8 @@ function autoPanel() {
   c.append(cmd);
   c.append(h('div', { class: 'song-ideas' }, h('span', { text: '例如：' }), AUTO_CMD_EX.map(t => h('button', { class: 'chip-mini', text: t, onclick: () => { AU.cmd = cmd.value = t; } }))));
   if (AU.cmdNote) c.append(h('p', { class: 'song-note', text: AU.cmdNote }));
-  if (!AU.cmd.trim() || !window.claude) c.append(h('p', { class: 'hint', text: window.claude ? 'Claude 會看你的照片一起決定順序和標題。' : '可以說：比例（直式、橫式、方形）、幾秒、風格（3D 立體、溫馨、電影感、活力、卡點、故障、復古錄影帶、膠片、夢幻、高級質感、飄雪、簡潔、商品）、節奏快慢、轉場（閃白、甩鏡、穿越、旋轉…）、特效（震動、漏光、光斑、星光…）、濾鏡、慢慢放大、照拍攝時間排、配什麼音樂、片頭片尾寫什麼。' }));
+  if (window.claude) { if (!AU.cmd.trim()) c.append(h('p', { class: 'hint', text: 'Claude 會看你的照片一起決定順序和標題。' })); }
+  else c.append(h('details', { class: 'auto-can' }, h('summary', { text: '還可以說哪些？' }), h('p', { class: 'hint', text: '比例（直式、橫式、方形）、幾秒、風格（3D 立體、溫馨、電影感、活力、卡點、故障、復古錄影帶、膠片、夢幻、高級質感、飄雪、簡潔、商品）、節奏快慢、轉場（閃白、甩鏡、穿越、旋轉…）、特效（震動、漏光、光斑、星光…）、濾鏡、慢慢放大、照拍攝時間排、配什麼音樂、片頭片尾寫什麼。' })));
 
   c = card('3　風格');
   c.append(h('div', { class: 'auto-styles' }, AUTO_STYLES.map(([key, name, desc]) => h('button', {
