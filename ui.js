@@ -5,11 +5,17 @@ const QUICK = [
   ['photo', 'product', '商品圖', '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>'],
   ['photo', 'idphoto', '證件照', '<rect x="4.5" y="3" width="15" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18c.8-2.4 2.4-3.6 4.5-3.6s3.7 1.2 4.5 3.6"/>'],
   ['photo', 'restore', '老照片修復', '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5v3.5h3.5"/><path d="M12 8.5v4l2.6 1.6"/>'],
+  ['photo', 'anime', '照片變動漫', '<path d="M5 19c1.5-5 4.5-8 7-8s5.5 3 7 8"/><path d="M8.5 9.5l-2-5 4 2.5M15.5 9.5l2-5-4 2.5"/><circle cx="10" cy="14.5" r=".9"/><circle cx="14" cy="14.5" r=".9"/>'],
   ['photo', 'remove', '清除路人', '<path d="M7 20h10M6.5 14.5l6-6 4 4-6 6H6.5z"/><path d="M12.5 8.5l2-2a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2l-2 2"/>'],
   ['photo', 'ocr', '文字辨識', '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 9h8M12 9v7"/>'],
   ['video', 'narrate', '口播', '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>'],
   ['video', 'cut', '剪掉停頓', '<circle cx="6" cy="6.5" r="2.5"/><circle cx="6" cy="17.5" r="2.5"/><path d="M8.2 7.7L20 16M8.2 16.3L20 8"/>'],
   ['video', 'reframe', '智慧直式裁切', '<rect x="7.5" y="3" width="9" height="18" rx="2"/><path d="M3 8v8M21 8v8"/><circle cx="12" cy="10" r="2"/>'],
+  ['video', 'blur', '影片自動打碼', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/>'],
+  ['video', 'stab', '影片防手震', '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M3 9V5a2 2 0 0 1 2-2h4M21 15v4a2 2 0 0 1-2 2h-4"/><circle cx="12" cy="12" r="2"/>'],
+  ['video', 'slow', 'AI 慢動作', '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 1.5M9.5 2.5h5"/>'],
+  ['video', 'boom', '來回播放', '<path d="M4 9h12a4 4 0 0 1 0 8H9"/><path d="M7.5 5.5L4 9l3.5 3.5"/>'],
+  ['video', 'rec', '錄影錄螢幕', '<rect x="3" y="5" width="13" height="12" rx="2"/><path d="M16 9.5l5-3v10l-5-3"/><circle cx="9.5" cy="11" r="1.6" fill="currentColor"/>'],
   ['video', 'sep', '人聲分離', '<path d="M4 12h2l2-5 3 10 3-12 3 9 2-2h1"/>'],
   ['video', 'dn', '人聲降噪', '<path d="M3 12h3l3-7v14l-3-7"/><path d="M14 9.5a3.5 3.5 0 0 1 0 5M17 7a7 7 0 0 1 0 10"/>'],
 ];
@@ -20,6 +26,22 @@ function quickVideoAction(k) {
   else if (k === 'cut') { if (!needVideo()) cutPausesUI(vids, V.gapLen || 0.7); }
   else if (k === 'reframe') { V.aspect = '9:16'; setVideoSize(); smartReframe(V.clips.slice()); }
   else if (k === 'over') addOverlayFile();
+  else if (k === 'blur') {
+    if (needVideo()) return;
+    (async () => { for (const c of vids.filter((c, i, a) => a.findIndex(x => x.el === c.el) === i)) { await blurFaces(c); if (VP.cancel) break; } })();
+  }
+  else if (k === 'stab') { if (!needVideo()) stabilizeClips(vids, 'mid'); }
+  else if (k === 'slow' || k === 'boom') {
+    if (needVideo()) return;
+    const c = vids[0], len = c.out - c.in;
+    V.sel = c.id; V.selText = V.selVoice = V.selOver = null;
+    GROUP_OPEN[k === 'slow' ? 'clip.trim' : 'clip.smart'] = true;
+    setPanelOff('video', false);
+    rebuildTL(); vPanel();
+    if (k === 'boom') { if (len <= 30) reverseClip(c, 'boom'); else toast('影片太長了：先把片段修剪到 30 秒以內，再按右邊的「來回播放」', 6000); }
+    else if (len <= (isTouchDevice() ? 6 : 12)) slowmoClip(c, 2);
+    else toast('AI 慢動作一次最多 ' + (isTouchDevice() ? 6 : 12) + ' 秒：先在右邊把片段修剪短一點，再選「2 倍」或「4 倍慢動作」', 6500);
+  }
   else if (k === 'sep' || k === 'dn') {
     if (needVideo()) return;
     const c = vids[0];
@@ -33,6 +55,7 @@ function quickVideoAction(k) {
 }
 function runQuick(mode, k) {
   if (mode === 'conv') { setMode('conv'); return; }
+  if (k === 'rec') { setMode('video'); openRecorder(); return; }
   if (mode === 'photo') {
     setMode('photo');
     P.tool = k;

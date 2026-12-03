@@ -115,6 +115,9 @@ function aicParse(text) {
     // 修復、上色（「改成黑白」是濾鏡，「黑白照變彩色」才是上色）
     if (want(/上色|變彩色|變成彩色|黑白照.*(彩色|顏色)/, c)) ops.push({ do: 'restore', kind: 'color' });
     else if (want(/修復|老照片|舊照片|高清|解析度|畫質|模糊.*(清楚|清晰)|(清楚|清晰).*模糊|很糊|拍糊/, c)) ops.push({ do: 'restore', kind: want(/臉/, c) && !want(/畫質|解析度/, c) ? 'face' : 'all' });
+    // 動漫風、臉打碼
+    else if (want(/動漫|動畫風|卡通風|卡通化|漫畫|線稿|二次元|日漫|宮崎|新海/, c) && (filterDone = true)) ops.push({ do: 'anime', style: want(/黑白漫畫|漫畫/, c) && !want(/動漫/, c) ? 'manga' : want(/線稿|素描/, c) ? 'sketch' : want(/日系|二次元|日漫|大眼/, c) ? 'face' : 'anime' });
+    else if (want(/(臉|人臉|路人).{0,6}(馬賽克|打碼|模糊掉|遮住|遮起來)|(馬賽克|打碼).{0,6}臉/, c)) ops.push({ do: 'mosaicFaces', kind: want(/模糊/, c) ? 'blur' : 'mosaic' });
     // 浮水印、清除
     else if (want(/浮水印|水印|logo|LOGO|Logo/, c)) ops.push({ do: 'watermark', corner: aicCorner(c) });
     else if (want(/路人|電線|垃圾|雜物|(去掉|去除|移除|清除|刪掉|拿掉|P掉|p掉).*(人|東西|物品|物件|車|招牌)/, c) && !want(/背景/, c)) ops.push({ do: 'remove', hint: c, region: aicRegion(c), targets: aicTargets(c) });
@@ -219,7 +222,7 @@ function aicParse(text) {
   if (Object.keys(face).length) ops.push({ do: 'face', add: true, ...round(face) });
   if (Object.keys(body).length) ops.push({ do: 'body', add: true, ...round(body) });
   // 同一種工具只留第一次（「背景模糊，像單眼拍的」只要做一次）
-  const once = new Set(['cutout', 'sky', 'restore', 'filter', 'effect', 'crop', 'auto', 'watermark', 'remove', 'reset', 'frame']), seen = new Set();
+  const once = new Set(['anime', 'mosaicFaces', 'cutout', 'sky', 'restore', 'filter', 'effect', 'crop', 'auto', 'watermark', 'remove', 'reset', 'frame']), seen = new Set();
   const out = ops.filter(o => { if (!once.has(o.do)) return true; if (seen.has(o.do)) return false; seen.add(o.do); return true; });
   return matched ? out : [];
 }
@@ -240,6 +243,8 @@ const AIC_SCHEMA = `每一步是一個物件，"do" 是種類：
 {"do":"remove","box":[x,y,w,h]} 清除照片裡的人或物品，box 是 0～1 的相對位置，要框住整個物件
 {"do":"watermark","box":[x,y,w,h]} 去除浮水印或文字
 {"do":"restore","kind":"all|face|sr|color"} AI 修復：all 畫質＋臉、face 只修臉、sr 只提升畫質、color 黑白照上色
+{"do":"anime","style":"anime|face|sketch|manga"} 動漫風：anime 動畫（風景、全身）、face 日系人像（臉部近照）、sketch 素描線稿、manga 黑白漫畫
+{"do":"mosaicFaces","kind":"mosaic|blur"} 把照片裡所有人的臉打上馬賽克或模糊（保護隱私）
 {"do":"crop","ratio":"1:1|4:5|3:4|9:16|16:9|4:3"} 裁切比例
 {"do":"rotate","dir":"cw|ccw"}、{"do":"flip","dir":"h|v"}
 {"do":"text","text":"文字","pos":"top|center|bottom","color":"#hex"} 加文字
@@ -266,7 +271,7 @@ async function aicAskClaude(text, sample) {
   return { ops: res.ops.filter(o => o && typeof o.do === 'string'), note: typeof res.note === 'string' ? res.note : '' };
 }
 // 獨立網址的備援：比對不出來時，請瀏覽器裡的小型 AI 把這句話對應到標準說法，再交給關鍵字比對
-const AIC_CANON = ['調亮', '調暗', '顏色鮮豔', '顏色淡一點', '對比強一點', '暖色調', '冷色調', '銳利一點', '降噪', '一鍵自動調整', '磨皮', '美白', '紅潤', '大眼', '瘦臉', '微笑', '化淡妝', '長腿', '增高', '瘦身', '去背', '背景模糊', '換藍天', '換晚霞天空', '頭髮染成棕色', '修復模糊照片', '黑白照上色', '改成黑白', '復古風', '日系風', '底片風', '清新風', '裁成正方形', '裁成直式 9:16', '加拍立得邊框'];
+const AIC_CANON = ['調亮', '調暗', '顏色鮮豔', '顏色淡一點', '對比強一點', '暖色調', '冷色調', '銳利一點', '降噪', '一鍵自動調整', '磨皮', '美白', '紅潤', '大眼', '瘦臉', '微笑', '化淡妝', '長腿', '增高', '瘦身', '去背', '背景模糊', '換藍天', '換晚霞天空', '頭髮染成棕色', '修復模糊照片', '黑白照上色', '改成黑白', '變成動漫風', '變成日系動漫人物', '變成黑白漫畫', '把臉打馬賽克', '復古風', '日系風', '底片風', '清新風', '裁成正方形', '裁成直式 9:16', '加拍立得邊框'];
 async function aicAskLocal(text) {
   const out = await llmLocal([
     { role: 'system', content: '你把使用者的修圖要求對應到清單裡的編號。只回覆編號，用逗號分開，最多 6 個。清單裡沒有對應的就回覆 0。' },
@@ -277,8 +282,8 @@ async function aicAskLocal(text) {
 }
 
 // ── 執行 ──
-const AIC_ORDER = ['reset', 'restore', 'watermark', 'remove', 'body', 'sky', 'cutout', 'recolor', 'auto', 'adjust', 'filter', 'effect', 'beauty', 'face', 'makeup', 'rotate', 'flip', 'crop', 'text', 'sticker', 'frame'];
-const AIC_LABEL = { reset: '回到原本的樣子', restore: 'AI 修復', watermark: '去除浮水印', remove: '清除', body: '美體', sky: '換天空', cutout: '去背', recolor: '換色', auto: '一鍵自動調整', adjust: '調整', filter: '濾鏡', effect: '特效', beauty: '美顏', face: '五官', makeup: '化妝', rotate: '旋轉', flip: '翻轉', crop: '裁切', text: '加文字', sticker: '加貼圖', frame: '邊框' };
+const AIC_ORDER = ['reset', 'restore', 'watermark', 'remove', 'mosaicFaces', 'body', 'sky', 'cutout', 'recolor', 'auto', 'adjust', 'filter', 'effect', 'beauty', 'face', 'makeup', 'anime', 'rotate', 'flip', 'crop', 'text', 'sticker', 'frame'];
+const AIC_LABEL = { anime: '動漫風', mosaicFaces: '臉部打碼', reset: '回到原本的樣子', restore: 'AI 修復', watermark: '去除浮水印', remove: '清除', body: '美體', sky: '換天空', cutout: '去背', recolor: '換色', auto: '一鍵自動調整', adjust: '調整', filter: '濾鏡', effect: '特效', beauty: '美顏', face: '五官', makeup: '化妝', rotate: '旋轉', flip: '翻轉', crop: '裁切', text: '加文字', sticker: '加貼圖', frame: '邊框' };
 const aicNum = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? clamp(Math.round(n), lo, hi) : null; };
 const aicHex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null;
 const aicBox = b => Array.isArray(b) && b.length === 4 && b.every(v => Number.isFinite(+v)) ? b.map(v => clamp(+v, 0, 1)) : null;
@@ -422,6 +427,17 @@ async function aicRun(o) {
       await runRemove();
       if (!changed()) fail('清除沒有成功');
       return o.do === 'remove' ? '清除指定的人或物品' : '去除浮水印';
+    }
+    case 'anime': {
+      const st = ANIME_STYLES.some(a => a[0] === o.style) ? o.style : 'anime';
+      await runAnime(st);
+      if (!changed()) fail('動漫風沒有完成');
+      return ANIME_STYLES.find(a => a[0] === st)[1];
+    }
+    case 'mosaicFaces': {
+      await autoMosaicFaces(o.kind === 'blur' ? 'blur' : 'mosaic');
+      if (!changed()) fail('照片裡找不到臉');
+      return o.kind === 'blur' ? '臉部模糊' : '臉部馬賽克';
     }
     case 'restore': {
       const kind = ['all', 'face', 'sr', 'color'].includes(o.kind) ? o.kind : 'all';

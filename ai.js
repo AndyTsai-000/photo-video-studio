@@ -15,8 +15,10 @@ const OLD_URLS = ['https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32
 let TF = null, ORT = null, samEmb = null, samSize = null;
 // 載入過的模型留在記憶體裡重複用；總大小超過上限（手機比較小）時，先放掉最久沒用的
 const sessions = new Map();
-async function getSession(url, budget) {
-  const hit = sessions.get(url);
+const gpuBad = new Set();   // 在顯示卡上跑失敗過的「模型＋尺寸」，之後直接用 wasm，不要每次都重試
+async function getSession(url, budget, gpu) {
+  const key = url + (gpu ? '#gpu' : '');
+  const hit = sessions.get(key);
   if (hit) { hit.used = Date.now(); return hit.s; }
   let bytes = await fetchCached(url);
   const size = bytes.length;
@@ -28,8 +30,10 @@ async function getSession(url, budget) {
     sessions.delete(k); total -= v.size;
   }
   post({ type: 'stage', text: '正在載入 AI 模型…' });
-  let s;
-  try { s = await ORT.InferenceSession.create(bytes, ORT_OPTS); }
+  let s = null;
+  // 影片逐格處理（動漫風、補幀）先試顯示卡（WebGPU），快很多；不支援就退回一般的 wasm
+  if (gpu && self.navigator && navigator.gpu) { try { s = await ORT.InferenceSession.create(bytes, { executionProviders: ['webgpu'] }); s.ep = 'webgpu'; } catch (e) { s = null; self.gpuErr = String((e && e.message) || e).slice(0, 200); } }
+  if (!s) try { s = await ORT.InferenceSession.create(bytes, ORT_OPTS); }
   catch (e) {
     // 快取裡的模型壞了（例如之前下載到一半斷線）：刪掉重新下載一次
     bytes = null;
@@ -38,7 +42,7 @@ async function getSession(url, budget) {
     s = await ORT.InferenceSession.create(bytes, ORT_OPTS);
   }
   bytes = null;
-  sessions.set(url, { s, size, used: Date.now() });
+  sessions.set(key, { s, size, used: Date.now() });
   return s;
 }
 async function loadOrt() {
@@ -135,12 +139,24 @@ self.onmessage = async e => {
     } else if (m.type === 'run') {
       // 通用：跑一個模型。輸入名稱對不上時用模型的第一個輸入；輸出另外用 output 這個名字放第一個結果
       await loadOrt();
-      const s = await getSession(m.url, m.budget), feeds = {};
+      const dimKey = m.url + '|' + Object.values(m.feeds).map(f => f.dims.join('x')).join(',');
+      if (m.gpu && gpuBad.has(dimKey)) m.gpu = false;
+      let s = await getSession(m.url, m.budget, m.gpu), feeds = {};
       for (const k in m.feeds) { const f = m.feeds[k]; feeds[s.inputNames.includes(k) ? k : s.inputNames[0]] = new ORT.Tensor(f.type || 'float32', f.data, f.dims); }
-      const r = await s.run(feeds), out = {}, tr = [];
+      let r;
+      try { r = await s.run(feeds); }
+      catch (err) {
+        // 顯示卡跑不動這個模型（少數運算不支援）：改用 wasm 再跑一次，之後都用 wasm
+        if (!m.gpu) throw err;
+        self.gpuErr = 'run: ' + String((err && err.message) || err).slice(0, 300);
+        gpuBad.add(dimKey); m.gpu = false;
+        s = await getSession(m.url, m.budget, false);
+        r = await s.run(feeds);
+      }
+      const out = {}, tr = [];
       for (const k of s.outputNames) { out[k] = { data: r[k].data, dims: r[k].dims }; tr.push(r[k].data.buffer); }
       out.output = out[s.outputNames[0]];
-      post({ type: 'done', out }, tr.filter((b, i) => tr.indexOf(b) === i));
+      post({ type: 'done', out, ep: s.ep || 'wasm', gpuErr: self.gpuErr || '' }, tr.filter((b, i) => tr.indexOf(b) === i));
     } else if (m.type === 'depth') {
       // 景深：Depth Anything V2 small（q8 約 27MB），數字越大越近
       if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; }
@@ -201,13 +217,14 @@ function aiCall(msg, transfer, label, progress) {
     if (!AI.worker) AI.worker = new Worker(URL.createObjectURL(new Blob([AI_WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
     const w = AI.worker, fail = err => { AI.job = null; aiStatus(null); reject(err); };
     AI.job = { reject };
-    aiStatus(label, progress == null ? 1 : progress);
+    const quiet = !!msg.quiet;   // 逐格處理時由呼叫的人自己顯示進度，這裡不要一直開關進度條
+    if (!quiet) aiStatus(label, progress == null ? 1 : progress);
     w.onmessage = e => {
       const m = e.data;
       if (m.type === 'download') aiStatus('第一次使用，正在下載 AI 模型…（之後不用再下載）', m.progress);
-      else if (m.type === 'stage') aiStatus(m.text, progress == null ? 1 : progress);
+      else if (m.type === 'stage') { if (!quiet) aiStatus(m.text, progress == null ? 1 : progress); }
       else if (m.type === 'done') {
-        AI.job = null; aiStatus(null);
+        AI.job = null; if (!quiet) aiStatus(null);
         // 手機上用完一陣子沒再用，就把模型從記憶體放掉，免得之後做別的事（例如匯出）時記憶體不夠而當掉
         if (isTouchDevice()) AI.idle = setTimeout(() => { if (!AI.job) aiDrop(); }, 90000);
         resolve(m);

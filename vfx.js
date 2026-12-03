@@ -96,7 +96,7 @@ async function trackClip(c, onProg) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = c.el.src;
   await new Promise(r => { v.onloadedmetadata = r; v.onerror = r; setTimeout(r, 5000); });
-  const step = 1 / 3, n = Math.max(1, Math.ceil((t1 - t0) / step)), xs = [], ys = [];
+  const step = 1 / 5, n = Math.max(1, Math.ceil((t1 - t0) / step)), xs = [], ys = [];
   cv.height = Math.max(1, Math.round(320 * (v.videoHeight || 9) / (v.videoWidth || 16)));
   for (let i = 0; i <= n; i++) {
     await waitSeek(v, Math.min(t1 - 0.02, t0 + i * step));
@@ -108,7 +108,7 @@ async function trackClip(c, onProg) {
   v.removeAttribute('src'); v.load();
   // 沒偵測到的時間點用前後的位置補上，再平滑，鏡頭才不會一直抖
   const fill = a => { let last = NaN; for (let i = 0; i < a.length; i++) { if (isNaN(a[i])) a[i] = last; else last = a[i]; } last = NaN; for (let i = a.length - 1; i >= 0; i--) { if (isNaN(a[i])) a[i] = last; else last = a[i]; } for (let i = 0; i < a.length; i++) if (isNaN(a[i])) a[i] = 0.5; };
-  const smooth = a => a.map((_, i) => { let s = 0, k = 0; for (let j = Math.max(0, i - 4); j <= Math.min(a.length - 1, i + 4); j++) { s += a[j]; k++; } return s / k; });
+  const smooth = a => a.map((_, i) => { let s = 0, k = 0; for (let j = Math.max(0, i - 6); j <= Math.min(a.length - 1, i + 6); j++) { const wgt = 7 - Math.abs(j - i); s += a[j] * wgt; k += wgt; } return s / k; });
   fill(xs); fill(ys);
   TRACKS.set(c.el, { t0, step, xs: smooth(smooth(xs)), ys: smooth(smooth(ys)) });
 }
@@ -196,9 +196,9 @@ function bgxPanel(root, clip) {
 }
 
 // ── 畫中畫、綠幕 ──
-async function addOverlayFile() {
+async function addOverlayFile(file, opts) {
   if (!V.clips.length) { toast('先加入主要的影片或圖片'); return; }
-  const [f] = await pickFiles($('#fileMedia') || $('#fileImg'));
+  const f = file || (await pickFiles($('#fileMedia') || $('#fileImg')))[0];
   if (!f) return;
   pause();
   let o;
@@ -217,11 +217,12 @@ async function addOverlayFile() {
       o = { kind: 'image', el: cv, srcDur: 3600, out: Math.min(5, Math.max(1, totalDur() - V.t)) };
     }
   } catch (e) { toast(e.message || ('無法讀取 ' + f.name), 4000); return; }
-  Object.assign(o, { id: ++vid, name: f.name, start: clamp(V.t, 0, Math.max(0, totalDur() - 0.5)), in: 0, x: 0.73, y: 0.3, size: 0.38, key: 'none', shape: 'round', vol: 1 });
+  Object.assign(o, { id: ++vid, name: f.name, start: clamp(V.t, 0, Math.max(0, totalDur() - 0.5)), in: 0, x: 0.73, y: 0.3, size: 0.38, key: 'none', shape: 'round', vol: 1 }, opts || {});
+  if (opts && o.kind === 'video') { o.out = Math.min(o.srcDur, Math.max(0.5, totalDur() - o.start)); setGain(o.el, o.vol); }
   V.overlays.push(o);
   V.selOver = o.id; V.sel = V.selText = V.selVoice = null;
   rebuildTL(); vPanel(); seek(o.start + 0.05);
-  toast('已加入畫中畫。可以在右邊調整位置、大小，或去掉綠幕。');
+  if (!opts) toast('已加入畫中畫。可以在右邊調整位置、大小，或去掉綠幕。');
 }
 const overOn = (o, t) => t >= o.start && t < o.start + (o.out - o.in);
 function keyGreen(src, w, hh) {
@@ -310,94 +311,7 @@ function overlayPanel(root) {
   return true;
 }
 
-// ── 倒轉播放：逐格擷取畫面，反過來重新編成一支影片 ──
-async function reverseClip(c) {
-  if (c.kind !== 'video') { toast('只有影片片段可以倒轉'); return; }
-  if (!window.VideoEncoder || !window.VideoFrame) { toast('這個瀏覽器不支援倒轉，請改用電腦版的 Chrome 或 Edge', 5000); return; }
-  const len = c.out - c.in;
-  if (len > 60) { toast('倒轉一次最多 60 秒，請先把片段修剪短一點', 5000); return; }
-  pause();
-  try {
-    await loadMuxer();
-    const v = document.createElement('video');
-    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = c.el.src;
-    await new Promise(r => { v.onloadedmetadata = r; v.onerror = r; setTimeout(r, 5000); });
-    const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * k / 2) * 2, hh = Math.round(v.videoHeight * k / 2) * 2;
-    const fps = 30, n = Math.max(2, Math.round(len * fps)), cv = mk(w, hh), x = cv.getContext('2d'), frames = [];
-    for (let i = 0; i < n; i++) {
-      await waitSeek(v, c.in + (i + 0.5) / fps);
-      x.drawImage(v, 0, 0, w, hh);
-      frames.push(await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9)));
-      if (i % 5 === 0) aiStatus('正在讀取每一格畫面…', i / n * 0.7);
-    }
-    v.removeAttribute('src'); v.load();
-    let pcm = null;
-    if (c.file && window.AudioEncoder) {
-      try {
-        const [L, R] = await decodeStereo(c.file, 48000), s = Math.floor(c.in * 48000), e = Math.min(L.length, Math.floor(c.out * 48000));
-        pcm = [L.slice(s, e).reverse(), R.slice(s, e).reverse()];
-      } catch (e) { pcm = null; }
-    }
-    const target = new Mp4Muxer.ArrayBufferTarget();
-    let acfg = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 };
-    if (pcm) { try { if (!(await AudioEncoder.isConfigSupported(acfg)).supported) pcm = null; } catch (e) { pcm = null; } }
-    const muxer = new Mp4Muxer.Muxer({ target, fastStart: 'in-memory', firstTimestampBehavior: 'offset', video: { codec: 'avc', width: w, height: hh, frameRate: fps }, ...(pcm ? { audio: { codec: 'aac', numberOfChannels: 2, sampleRate: 48000 } } : {}) });
-    let vcfg = null;
-    for (const lv of ['64001F', '640028', '64002A']) {
-      const cfg = { codec: 'avc1.' + lv, width: w, height: hh, bitrate: 6e6, framerate: fps, avc: { format: 'avc' } };
-      try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) { vcfg = cfg; break; } } catch (e) { /* 試下一個 */ }
-    }
-    if (!vcfg) throw new Error('enc');
-    if (!(await encoderWorks(vcfg))) vcfg = { ...vcfg, hardwareAcceleration: 'prefer-software' };
-    let err = null;
-    const ve = new VideoEncoder({ output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: e => { err = e; } });
-    ve.configure(vcfg);
-    for (let i = 0; i < n; i++) {
-      const bmp = await createImageBitmap(frames[n - 1 - i]);
-      const f = new VideoFrame(bmp, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      ve.encode(f, { keyFrame: i % 60 === 0 }); f.close(); bmp.close();
-      while (ve.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 5));
-      if (i % 5 === 0) aiStatus('正在倒轉…', 0.7 + i / n * 0.28);
-      if (err) throw err;
-    }
-    await ve.flush();
-    if (pcm) {
-      const ae = new AudioEncoder({ output: (ch, meta) => muxer.addAudioChunk(ch, meta), error: e => { err = e; } });
-      ae.configure(acfg);
-      for (let i = 0; i < pcm[0].length; i += 4800) {
-        const m = Math.min(4800, pcm[0].length - i), d = new Float32Array(m * 2);
-        d.set(pcm[0].subarray(i, i + m), 0); d.set(pcm[1].subarray(i, i + m), m);
-        const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: m, numberOfChannels: 2, timestamp: Math.round(i / 48000 * 1e6), data: d });
-        ae.encode(ad); ad.close();
-      }
-      await ae.flush();
-    }
-    muxer.finalize();
-    aiStatus(null);
-    const file = new File([target.buffer], '倒轉_' + c.name.replace(/\.[^.]+$/, '') + '.mp4', { type: 'video/mp4' });
-    const before = V.clips.length, idx = V.clips.indexOf(c), stt = STT.auto;
-    STT.auto = false;
-    await addVideoFile(file);
-    STT.auto = stt;
-    const nc = V.clips.pop();
-    if (V.clips.length !== before) throw new Error('add');
-    Object.assign(nc, { speed: c.speed, vol: c.vol, filter: c.filter, b: c.b, c: c.c, s: c.s, fit: c.fit, rot: c.rot, flip: c.flip, zoom: c.zoom, trans: c.trans, kb: c.kb, vig: c.vig, fx: c.fx, fadeIn: c.fadeIn, fadeOut: c.fadeOut, cap: { ...c.cap }, capOn: c.capOn });
-    // 手動加的文字跟著反過來；自動字幕倒著念沒有意義，拿掉
-    V.texts = V.texts.filter(t => {
-      if (t.clip !== c.id) return true;
-      if (t.auto) return false;
-      t.clip = nc.id; t.at = Math.max(0, c.out - (t.at + t.dur));
-      return true;
-    });
-    V.clips[idx] = nc;
-    V.sel = nc.id;
-    rebuildTL(); vPanel(); seek(clipStart(nc) + 0.02); vCommit();
-    toast(pcm ? '已倒轉（聲音也倒過來了）。不滿意可以按復原。' : '已倒轉。不滿意可以按復原。', 4500);
-  } catch (e) {
-    aiStatus(null);
-    toast('倒轉失敗：這個影片格式沒辦法逐格讀取，或瀏覽器不支援影片編碼。', 6000);
-  }
-}
+// 倒轉播放、來回播放在 vpro.js（reverseClip）
 
 // ── 字幕翻譯 ──
 const TR_LANGS = [['en', '英文', 'English'], ['ja', '日文', 'Japanese（日本語）'], ['ko', '韓文', 'Korean（한국어）'], ['zh', '繁體中文', '台灣繁體中文']];
@@ -461,7 +375,7 @@ function translatePanel(el) {
 
 // ── 片段的「智慧工具」和「聲音處理」面板 ──
 function smartPanel(root, clip) {
-  let el = group(root, 'clip.smart', '智慧工具');
+  let el = group(root, 'clip.smart', '智慧工具' + (clip.stab ? '（防手震開）' : ''));
   if (clip.kind === 'video') {
     el.append(h('button', { class: 'btn primary wide', text: '剪掉停頓和贅字', title: '自動找出沒說話的空白和「嗯、呃」，直接剪掉', onclick: () => cutPausesUI([clip], V.gapLen || 0.7) }));
     chips(el, [[0.4, '剪得緊湊'], [0.7, '適中'], [1.2, '只剪長停頓']], V.gapLen || 0.7, v => { V.gapLen = v; });
@@ -470,7 +384,22 @@ function smartPanel(root, clip) {
     class: 'btn wide', 'aria-pressed': String(!!clip.follow), text: clip.follow ? '畫面跟著人物移動：開' : '畫面跟著人物移動：關',
     onclick: () => { if (clip.follow) { clip.follow = false; vPanel(); drawFrame(); } else smartReframe([clip]); }
   }));
-  if (clip.kind === 'video') el.append(h('button', { class: 'btn wide', text: '倒轉播放', onclick: () => reverseClip(clip) }));
+  if (clip.kind === 'video' && typeof stabilizeClips === 'function') {
+    el.append(h('button', {
+      class: 'btn wide', 'aria-pressed': String(!!clip.stab), text: clip.stab ? '防手震：開' : '防手震：關', title: '手持拍攝晃來晃去的影片變穩',
+      onclick: () => { if (clip.stab) { clip.stab = null; vPanel(); drawFrame(); vCommit(); } else stabilizeClips([clip], 'mid'); }
+    }));
+    if (clip.stab) chips(el, STAB_LEVELS.map(l => [l[0], l[1]]), clip.stab, v => { clip.stab = v; drawFrame(); vCommit(); });
+    el.append(h('div', { class: 'btn-row two' },
+      h('button', { class: 'btn', text: '倒轉播放', onclick: () => reverseClip(clip, 'rev') }),
+      h('button', { class: 'btn', text: '來回播放', title: '先正著播再倒回來，像 Boomerang', onclick: () => reverseClip(clip, 'boom') })));
+  }
+  if (typeof blurPanel === 'function') blurPanel(root, clip);
+  if (typeof animeClip === 'function') {
+    el = group(root, 'clip.anime', '動漫風' + (clip.anime ? '（已套用）' : ''));
+    chips(el, ANIME_STYLES.map(s => [s[0], s[1]]).concat(clip.orig ? [['orig', '原圖']] : []), clip.anime || '', v => { if (v === 'orig') animeRestore(clip); else animeClip(clip, v); });
+    el.append(h('p', { class: 'hint', text: clip.kind === 'video' ? '整段影片一格一格畫成動畫（每秒 12 張），聲音保留。比較花時間：10 秒的影片大約要 1～5 分鐘，處理時會顯示剩下的時間。' : '把這張照片畫成動畫風。臉部近照選「日系人像」最像。' }));
+  }
   bgxPanel(root, clip);
   if (clip.kind !== 'video') return;
   el = group(root, 'clip.afx', '聲音處理（降噪、人聲分離、變聲）' + (clip.alt ? '（已套用）' : ''));

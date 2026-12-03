@@ -144,7 +144,7 @@ function setPhotoImage(src) {
   P.cut = null; P.mark = null; P.maskBrush = '';
   P.link = null;   // 從剪輯送來的照片會在 setPhotoImage 之後再設定連結
   P.shape = { eye: 0, slim: 0, nose: 0, smile: 0, chin: 0 }; P.makeup = { ...P.makeup, lip: 0, blush: 0, shadow: 0, preset: 'none' };
-  P.sky = null; P.tints = []; P.tintSel = -1; P.idSrc = null; P.body = null; P.restore = null;
+  P.sky = null; P.tints = []; P.tintSel = -1; P.idSrc = null; P.body = null; P.restore = null; P.anime = null;
   P.hsl = {}; P.hslBand = ''; P.hslPick = false; P.fx = { type: 'none', amt: 60 }; P.zoom = 1;   // hslBand 留空：開新照片時自動選佔最多的顏色
   P.hist = []; P.redo = [];
   syncHistButtons();

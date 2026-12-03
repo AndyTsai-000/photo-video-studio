@@ -73,7 +73,10 @@ function clipFilter(c) {
   return { css: s.trim() || 'none', overlay: preset[3] };
 }
 const V_TRANS = [['none', '無'], ['fade', '淡化'], ['slide', '滑入'], ['push', '推移'], ['up', '上推'], ['zoom', '放大'], ['wipe', '擦除'], ['flash', '閃白'], ['blur', '模糊'], ['whip', '甩鏡'], ['zoomthru', '穿越'], ['spin', '旋轉'], ['circle', '圓形展開'], ['blinds', '百葉窗'], ['glitch', '故障'], ['burn', '漏光']];
-const V_TEXT_ANIM = [['fade', '淡入'], ['up', '上滑'], ['pop', '彈出'], ['type', '打字'], ['none', '無']];
+const V_TEXT_ANIM = [['fade', '淡入'], ['up', '上滑'], ['pop', '彈出'], ['type', '打字'], ['bounce', '逐字彈跳'], ['wave', '波浪'], ['karaoke', '逐字亮起'], ['glow', '霓虹'], ['blur', '模糊浮現'], ['none', '無']];
+// 自動字幕的動畫（整個片段的字幕一起套用）
+const V_CAP_ANIM = [['none', '無'], ['karaoke', '逐字亮起'], ['pop', '彈出'], ['type', '打字'], ['bounce', '逐字彈跳']];
+const easeBack = p => { const k = 1.9; return 1 + (k + 1) * Math.pow(p - 1, 3) + k * Math.pow(p - 1, 2); };
 const TRANS_DUR = 0.6;
 const easeOut = p => 1 - Math.pow(1 - p, 3);
 // 把一個片段在某個時間點的畫面畫到 ctx：含濾鏡、旋轉、緩慢推近、暗角
@@ -90,10 +93,12 @@ function drawClip(ctx, c, local, W, H) {
     const dw = sw * sc, dh = sh * sc, g = tg || ctx, [ox, oy] = followShift(c, dw, dh, W, H);
     g.save();
     g.translate(W / 2 + ox, H / 2 + oy); g.rotate(c.rot * Math.PI / 180); g.scale(c.flip ? -1 : 1, 1);
+    if (c.stab && typeof stabApply === 'function') stabApply(g, c, dw);   // 防手震
     if (op) g.globalCompositeOperation = op;
     if (HAS_FILTER && css) g.filter = css;
     g.drawImage(src || c.el, -dw / 2, -dh / 2, dw, dh);
     g.filter = 'none';
+    if (c.blur && !op && typeof blurApply === 'function') blurApply(g, c, dw, dh, css);   // 打碼
     if (overlay) {
       g.globalCompositeOperation = 'soft-light';
       g.fillStyle = overlay;
@@ -189,9 +194,9 @@ function drawFrame() {
     if (!c || tx.clip !== c.id) continue;
     const sp = textLocal(tx, c);
     if (!sp || L.local < sp.s || L.local > sp.e) continue;
-    const st = tx.auto ? c.cap : tx, anim = tx.auto ? 'none' : (st.anim || 'fade');
+    const st = tx.auto ? c.cap : tx, anim = tx.auto ? (c.cap.anim || 'none') : (st.anim || 'fade');
     const tin = clamp((L.local - sp.s) / 0.35, 0, 1), tout = clamp((sp.e - L.local) / 0.25, 0, 1), e = easeOut(tin);
-    const a = anim === 'none' ? 1 : Math.min(anim === 'type' ? 1 : tin, tout);
+    const a = anim === 'none' ? 1 : anim === 'type' || anim === 'karaoke' || anim === 'wave' || anim === 'bounce' ? Math.min(tout, anim === 'karaoke' || anim === 'wave' ? clamp((L.local - sp.s) / 0.12, 0, 1) : 1) : Math.min(tin, tout);
     const body = capText(tx), lines = body.split('\n');
     let size = H * st.size / 100, shown = lines;
     if (anim === 'type') {
@@ -206,16 +211,54 @@ function drawFrame() {
     vctx.globalAlpha = a; vctx.textAlign = 'center'; vctx.textBaseline = 'middle';
     vctx.lineJoin = 'round'; vctx.lineWidth = size * 0.16; vctx.strokeStyle = 'rgba(0,0,0,.85)'; vctx.fillStyle = st.color;
     const cy = H * (st.pos === 'top' ? 0.14 : st.pos === 'middle' ? 0.5 : 0.86) + (anim === 'up' ? (1 - e) * size * 0.9 : 0);
-    if (anim === 'pop') { const k = 0.6 + 0.4 * e; vctx.translate(W / 2, cy); vctx.scale(k, k); vctx.translate(-W / 2, -cy); }
+    if (anim === 'pop') { const k = 0.6 + 0.4 * (tin < 1 ? easeBack(tin) : 1); vctx.translate(W / 2, cy); vctx.scale(k, k); vctx.translate(-W / 2, -cy); }
+    if (anim === 'blur') { const k = 1.08 - 0.08 * e; vctx.translate(W / 2, cy); vctx.scale(k, k); vctx.translate(-W / 2, -cy); if (HAS_FILTER && tin < 1) vctx.filter = 'blur(' + ((1 - e) * size * 0.22).toFixed(1) + 'px)'; }
+    // 逐字亮起：沒唸到的字是白色，唸到的字換成重點色（白字就用黃色）並發光
+    const hl = /^#f{6}$/i.test(st.color) ? '#ffd24a' : st.color, total = body.replace(/\n/g, '').length;
+    const lit = anim === 'karaoke' ? total * clamp((L.local - sp.s) / Math.max(0.3, (sp.e - sp.s) * 0.88), 0, 1) : 0;
+    if (anim === 'glow') {
+      // 霓虹：一開始閃兩下，之後光暈慢慢呼吸
+      const flick = tin < 1 ? (Math.sin(tin * 38) > -0.2 ? 1 : 0.25) : 1;
+      vctx.globalAlpha = a * flick; vctx.shadowColor = hl; vctx.shadowBlur = size * (0.45 + 0.18 * Math.sin(L.local * 5));
+      vctx.lineWidth = size * 0.07; vctx.strokeStyle = hl; vctx.fillStyle = '#ffffff';
+    }
+    let ci = 0;
     shown.forEach((l, i) => {
       const y = cy + (i - (lines.length - 1) / 2) * size * 1.25;
       if (st.bg) {
-        const tw = vctx.measureText(l).width + size * 0.7;
-        vctx.fillStyle = 'rgba(0,0,0,.62)';
-        roundRectPath(vctx, W / 2 - tw / 2, y - size * 0.66, tw, size * 1.3, size * 0.2); vctx.fill();
-        vctx.fillStyle = st.color;
-      } else vctx.strokeText(l, W / 2, y);
-      vctx.fillText(l, W / 2, y);
+        const tw = vctx.measureText(lines[i] || l).width + size * 0.7;
+        vctx.save(); vctx.shadowBlur = 0; vctx.fillStyle = 'rgba(0,0,0,.62)';
+        roundRectPath(vctx, W / 2 - tw / 2, y - size * 0.66, tw, size * 1.3, size * 0.2); vctx.fill(); vctx.restore();
+      }
+      if (anim !== 'karaoke' && anim !== 'wave' && anim !== 'bounce') {
+        if (!st.bg) vctx.strokeText(l, W / 2, y);
+        if (anim === 'glow') { vctx.fillText(l, W / 2, y); vctx.shadowBlur *= 0.4; }
+        vctx.fillText(l, W / 2, y);
+        ci += l.length;
+        return;
+      }
+      // 一個字一個字畫
+      const chars = Array.from(l), ws = chars.map(ch => vctx.measureText(ch).width), lw = ws.reduce((s2, x) => s2 + x, 0);
+      let x = W / 2 - lw / 2;
+      vctx.textAlign = 'left';
+      chars.forEach((ch, j) => {
+        let dy = 0, k = 1, al = 1, col = st.color, glow = 0;
+        if (anim === 'wave') dy = Math.sin(L.local * 5 - (ci + j) * 0.55) * size * 0.1;
+        else if (anim === 'bounce') { const q = clamp((L.local - sp.s - (ci + j) * 0.035) / 0.32, 0, 1); k = q > 0 ? easeBack(q) : 0; dy = (1 - Math.min(1, k)) * size * 0.5; al = clamp(q * 3, 0, 1); }
+        else { const on = ci + j < lit; col = on ? hl : '#ffffff'; glow = on ? size * 0.28 : 0; }
+        if (al <= 0 || k <= 0) { x += ws[j]; return; }
+        vctx.save();
+        vctx.globalAlpha = a * al;
+        vctx.translate(x + ws[j] / 2, y + dy); vctx.scale(k, k);
+        if (!st.bg) vctx.strokeText(ch, -ws[j] / 2, 0);
+        vctx.fillStyle = col;
+        if (glow) { vctx.shadowColor = hl; vctx.shadowBlur = glow; }
+        vctx.fillText(ch, -ws[j] / 2, 0);
+        vctx.restore();
+        x += ws[j];
+      });
+      vctx.textAlign = 'center';
+      ci += chars.length;
     });
     vctx.restore();
   }
@@ -828,6 +871,12 @@ function vPanel() {
       slider(el, { label: '起點', min: 0, max: clip.srcDur, step: 0.05, value: clip.in, fmt, onStart: pause, onInput: v => { clip.in = Math.min(v, clip.out - 0.1); rebuildTL(); seek(clipStart(clip)); } });
       slider(el, { label: '終點', min: 0, max: clip.srcDur, step: 0.05, value: clip.out, fmt, onStart: pause, onInput: v => { clip.out = Math.max(v, clip.in + 0.1); rebuildTL(); seek(clipStart(clip) + clipDur(clip) - 0.03); } });
       slider(el, { label: '速度', min: 0.25, max: 3, step: 0.25, value: clip.speed, def: 1, fmt: v => v + ' 倍', onStart: pause, onInput: v => { clip.speed = v; rebuildTL(); seek(V.t); } });
+      if (typeof slowmoClip === 'function') {
+        el.append(h('h3', { text: 'AI 慢動作（補出中間的畫面，不會一頓一頓）' }));
+        el.append(h('div', { class: 'btn-row two' },
+          h('button', { class: 'btn', text: '2 倍慢動作', onclick: () => slowmoClip(clip, 2) }),
+          h('button', { class: 'btn', text: '4 倍慢動作', onclick: () => slowmoClip(clip, 4) })));
+      }
       slider(el, { label: '原聲音量', min: 0, max: 200, step: 5, value: Math.round(clip.vol * 100), def: 100, fmt: v => v + '%', onInput: v => { clip.vol = v / 100; if (V.active === clip) setGain(clip.alt || clip.el, clip.vol); } });
     } else {
       slider(el, { label: '顯示長度', min: 0.5, max: 15, step: 0.5, value: clip.out, def: 3, fmt: v => v + ' 秒', onStart: pause, onInput: v => { clip.out = v; rebuildTL(); seek(Math.min(V.t, totalDur())); } });
@@ -921,6 +970,8 @@ function vPanel() {
     });
     if (!text.auto) {
       chips(group(root, 'vtext.anim', '出現動畫'), V_TEXT_ANIM, st.anim || 'fade', v => { st.anim = v; seek(clipStart(owner) + clamp((text.at - base) / k, 0, clipDur(owner)) + 0.02); });
+    } else {
+      chips(group(root, 'vtext.anim', '字幕動畫（這個片段的字幕一起套用）'), V_CAP_ANIM, st.anim || 'none', v => { st.anim = v; seek(clipStart(owner) + clamp((text.at - base) / k, 0, clipDur(owner)) + 0.02); vCommit(); });
     }
     el.append(h('button', { class: 'btn wide', 'aria-pressed': String(!!st.bg), text: '黑色底條（取代描邊）', onclick: () => { st.bg = !st.bg; vPanel(); drawFrame(); } }));
     slider(el, { label: '大小', min: 3, max: 20, step: 0.5, value: st.size, def: text.auto ? 6 : 7, onInput: v => { st.size = v; drawFrame(); } });
@@ -940,7 +991,8 @@ function vPanel() {
         addClipText(L.clip);
       }
     }),
-    h('button', { class: 'btn', text: '畫中畫／綠幕', title: '在影片上疊一段影片或圖片，可以去掉綠幕', onclick: addOverlayFile })));
+    h('button', { class: 'btn', text: '畫中畫／綠幕', title: '在影片上疊一段影片或圖片，可以去掉綠幕', onclick: () => addOverlayFile() })));
+  el.append(h('button', { class: 'btn wide', text: '錄影（螢幕、鏡頭）', title: '錄電腦畫面、錄自己，或兩個一起錄', onclick: () => openRecorder() }));
   if (V.mv && typeof mvVideoPanel === 'function') mvVideoPanel(root);
   el.append(h('h3', { text: '加入聲音' }));
   const sound = h('div', { class: 'btn-row two' });
@@ -1547,7 +1599,7 @@ function elId(el) {
   return elIds.get(el);
 }
 function vKey() {
-  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx]), V.texts, V.aspect]);
+  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx, c.stab || '', c.blur ? c.blur.ver : 0, c.anime || '']), V.texts, V.aspect]);
 }
 function vCommit() {
   const k = vKey();
