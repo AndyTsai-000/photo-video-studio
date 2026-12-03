@@ -190,7 +190,8 @@ async function scWriteClaude(segs, spoken, sample) {
 }
 
 const SC_WORKER_SRC = `
-import { pipeline, TextStreamer } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+import { pipeline, TextStreamer, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+try { env.backends.onnx.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); } catch (e) { /* 舊版沒有 */ }
 let gen = null;
 async function load(model) {
   const progress_callback = p => { if (p.status === 'progress' && p.file && p.file.endsWith('.onnx')) self.postMessage({ type: 'download', progress: p.progress || 0 }); };

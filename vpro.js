@@ -232,6 +232,23 @@ async function trackBox(c, box, tAt, onProg) {
   } finally { vpDrop(v); }
   return { t0, step, list, fixed: false };
 }
+// 追蹤結果在某個時間的框（0..1）
+function trackAt(tr, t) {
+  if (tr.fixed) return tr.list[0];
+  const f = clamp((t - tr.t0) / tr.step, 0, tr.list.length - 1), i = Math.floor(f), g = f - i, A = tr.list[i], B = tr.list[Math.min(tr.list.length - 1, i + 1)] || A;
+  if (!A) return null;
+  return [A[0] * (1 - g) + B[0] * g, A[1] * (1 - g) + B[1] * g, A[2], A[3]];
+}
+// 跟著物體的文字要畫在畫面上的哪裡
+function followTextPos(tx, c, local, W, H, size, nLines) {
+  const r = trackAt(tx.follow, c.kind === 'video' ? c.el.currentTime : 0);
+  if (!r) return null;
+  const X = clipMatrix(c, local, W, H), P2 = (u, v) => X.M.transformPoint(new DOMPoint(u * X.dw - X.dw / 2, v * X.dh - X.dh / 2));
+  const mid = P2(r[0] + r[2] / 2, r[1] + r[3] / 2), top = P2(r[0] + r[2] / 2, r[1]), bot = P2(r[0] + r[2] / 2, r[1] + r[3]);
+  const half = (nLines || 1) * size * 0.65;
+  const y = tx.followPos === 'center' ? mid.y : tx.followPos === 'below' ? Math.max(top.y, bot.y) + half : Math.min(top.y, bot.y) - half;
+  return { x: clamp(mid.x, size, W - size), y: clamp(y, half, H - half) };
+}
 // 目前時間要遮的框（原始影片的像素座標）
 function blurBoxesAt(c, sw, sh) {
   const B = c.blur, t = c.kind === 'video' ? c.el.currentTime : 0, out = [];
@@ -370,7 +387,7 @@ function clipMatrix(c, local, W, H) {
   return { M, dw, dh, sw, sh };
 }
 // 框選：在預覽畫面上放一個可以拖、可以拉大小的框
-function startBoxPick(c) {
+function startBoxPick(c, textId) {
   if (vpBusy()) return;
   pause();
   const L = locate(Math.min(V.t, Math.max(0, totalDur() - 0.001)));
@@ -399,7 +416,7 @@ function startBoxPick(c) {
   const end = () => { drag = null; };
   box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
   VP.pick = {
-    clip: c,
+    clip: c, text: textId || null,
     done: async fixed => {
       const R = VC.getBoundingClientRect(), k = VC.width / R.width;
       const cvx = [[bx, by], [bx + bw, by], [bx, by + bh], [bx + bw, by + bh]].map(([x, y]) => [x * k, y * k]);
@@ -416,6 +433,16 @@ function startBoxPick(c) {
       try {
         const tr = fixed || c.kind !== 'video' ? { t0: 0, step: 1, list: [rect], fixed: true } : await trackBox(c, rect, c.el.currentTime, p => aiStatus('正在追蹤框起來的地方…' + vpEta(t0, p), p));
         aiStatus(null);
+        if (textId) {
+          // 文字、貼圖跟著這個東西移動
+          const tx = V.texts.find(t => t.id === textId);
+          if (tx) { tx.follow = tr; tx.followPos = tx.followPos || (tx.sticker ? 'center' : 'above'); }
+          V.selText = textId; V.sel = null;
+          rebuildTL(); vPanel(); drawFrame(); vCommit();
+          toast('已設定，文字會跟著它移動。按播放看看。', 4500);
+          VP.busy = false;
+          return;
+        }
         const B = c.blur || { style: fixed ? 'fill' : 'mosaic', faces: null, boxes: [] };
         c.blur = { ...B, boxes: (B.boxes || []).concat([tr]), ver: Date.now() };
         for (const k of V.clips) if (k !== c && k.el === c.el) k.blur = c.blur;
@@ -435,7 +462,7 @@ function cancelBoxPick() {
 function blurPanel(root, clip) {
   const B = clip.blur, n = B ? (B.faces ? 1 : 0) + (B.boxes || []).length : 0;
   const el = group(root, 'clip.blur', '打碼、遮住東西' + (n ? '（已開啟）' : ''));
-  if (VP.pick && VP.pick.clip === clip) {
+  if (VP.pick && VP.pick.clip === clip && !VP.pick.text) {
     el.append(h('p', { text: '把畫面上的框拖到要遮的東西上（拉右下角可以改大小），再選一個：' }));
     el.append(h('div', { class: 'btn-row two' },
       h('button', { class: 'btn primary', text: '跟著它移動', title: '路人、車牌等會動的東西', onclick: () => VP.pick.done(false) }),
@@ -759,13 +786,14 @@ async function startRecording(mode, mic) {
       for (const s of auds) ac.createMediaStreamSource(s).connect(dest);
       tracks.push(...dest.stream.getAudioTracks());
     } else if (auds.length) tracks.push(...auds[0].getAudioTracks());
-    const mk2 = st => {
-      const mime = recMime(st.getAudioTracks().length > 0), r = new MediaRecorder(st, mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : undefined), parts = [];
+    const mk2 = (st, isCam) => {
+      // 有鏡頭的用瀏覽器預設格式：實測指定 H.264 時有些鏡頭會錄出空檔；螢幕錄影用 MP4
+      const mime = isCam ? '' : recMime(st.getAudioTracks().length > 0), r = new MediaRecorder(st, mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : undefined), parts = [];
       r.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
       return { r, parts, mime: mime || r.mimeType || 'video/webm' };
     };
-    const recs = [mk2(new MediaStream(tracks))];
-    if (screen && cam) recs.push(mk2(new MediaStream(cam.getVideoTracks())));
+    const recs = [mk2(new MediaStream(tracks), !screen)];
+    if (screen && cam) recs.push(mk2(new MediaStream(cam.getVideoTracks()), true));
     REC.on = true;
     const t0 = Date.now(), bar = h('div', { class: 'rec-bar', role: 'status' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), h('span', { class: 'rec-time', text: '錄影中 0:00' }), h('button', { class: 'btn primary', text: '停止錄影', onclick: () => stop() }));
     document.body.append(bar);
@@ -799,4 +827,531 @@ async function startRecording(mode, mic) {
     if (e && e.name === 'NotAllowedError') toast('沒有取得錄影權限。請在瀏覽器網址列旁允許螢幕或鏡頭。', 5000);
     else toast('無法開始錄影：' + ((e && e.message) || '這個瀏覽器不支援'), 5000);
   }
+}
+
+// ── 貼圖、文字跟著移動 ──
+const V_STICKERS = ['❤️', '⭐', '👍', '😂', '😍', '🔥', '🎉', '✨', '👉', '👇', '💯', '📍', '😮', '🥰', '🙌', '💡'];
+function addSticker(c, emoji) {
+  const L = locate(V.t), local = L.clip === c ? Math.min(L.local, Math.max(0, clipDur(c) - 0.5)) : 0, k = c.kind === 'video' ? c.speed : 1;
+  const tx = { id: ++vid, clip: c.id, at: (c.kind === 'video' ? c.in : 0) + local * k, dur: Math.max(1, Math.min(4, clipDur(c) - local)) * k, text: emoji, pos: 'middle', size: 16, color: '#ffffff', anim: 'pop', sticker: true };
+  V.texts.push(tx); V.selText = tx.id; V.sel = null;
+  rebuildTL(); vPanel(); seek(clipStart(c) + local + 0.4); vCommit();
+}
+function stickerPanel(el, clip) {
+  el.append(h('h3', { text: '加貼圖' }));
+  el.append(h('div', { class: 'sticker-grid' }, V_STICKERS.map(e => h('button', { class: 'btn', text: e, title: '加這個貼圖', onclick: () => addSticker(clip, e) }))));
+}
+function followPanel(root, text, owner) {
+  const el = group(root, 'vtext.follow', '跟著人或東西移動' + (text.follow ? '（已開啟）' : ''));
+  if (VP.pick && VP.pick.text === text.id) {
+    el.append(h('p', { text: '把畫面上的框拖到要跟的人或東西上（拉右下角可以改大小）：' }));
+    el.append(h('div', { class: 'btn-row two' },
+      h('button', { class: 'btn primary', text: '開始追蹤', onclick: () => VP.pick.done(false) }),
+      h('button', { class: 'btn ghost', text: '取消', onclick: () => { cancelBoxPick(); vPanel(); } })));
+    return;
+  }
+  el.append(h('button', { class: 'btn wide' + (text.follow ? '' : ' primary'), text: text.follow ? '重新框選要跟的東西' : '框選要跟的人或東西', onclick: () => { if (owner.kind !== 'video') { toast('照片片段不會動，直接選位置就好'); return; } startBoxPick(owner, text.id); } }));
+  if (text.follow) {
+    chips(el, [['above', '在上方'], ['center', '蓋在上面'], ['below', '在下方']], text.followPos || 'above', v => { text.followPos = v; drawFrame(); vCommit(); });
+    el.append(h('button', { class: 'btn danger wide', text: '停止跟隨', onclick: () => { text.follow = null; vPanel(); drawFrame(); vCommit(); } }));
+  }
+  el.append(h('p', { class: 'hint', text: '名字標籤、箭頭、愛心會一路跟著框起來的人或東西。' }));
+}
+
+// ── 影片美顏：顯示卡著色器做「保邊磨皮」（只平滑膚色、保留五官邊緣）＋美白 ──
+const BEA = { gl: null, cv: null, failed: false, key: '' };
+const BEA_FS = `precision mediump float;
+uniform sampler2D u; uniform vec2 px; uniform float sm, wh;
+varying vec2 v;
+float skin(vec3 c) {
+  float y = dot(c, vec3(.299, .587, .114)), cb = (c.b - y) * .564 + .5, cr = (c.r - y) * .713 + .5;
+  float a = smoothstep(.36, .41, cr) * (1. - smoothstep(.60, .66, cr));
+  float b = smoothstep(.28, .33, cb) * (1. - smoothstep(.50, .55, cb));
+  return a * b * smoothstep(.12, .25, y);
+}
+void main() {
+  vec3 c = texture2D(u, v).rgb;
+  float k = skin(c);
+  vec3 acc = c; float ws = 1.;
+  for (int i = 0; i < 16; i++) {
+    float a = float(i) * 2.39996, r = (1.5 + float(i) * .45);
+    vec2 o = vec2(cos(a), sin(a)) * r * px;
+    vec3 s = texture2D(u, v + o).rgb;
+    float d = distance(s, c);
+    float w = exp(-d * d * 60.);
+    acc += s * w; ws += w;
+  }
+  vec3 b = acc / ws;
+  vec3 o2 = mix(c, b, clamp(sm * k * 1.15, 0., 1.));
+  vec3 lift = 1. - (1. - o2) * (1. - .28 * wh);
+  o2 = mix(o2, lift, k * wh);
+  o2 = mix(o2, vec3(dot(o2, vec3(.333))), k * wh * .08);
+  gl_FragColor = vec4(o2, 1.);
+}`;
+function beaInit() {
+  const cv = document.createElement('canvas'), gl = cv.getContext('webgl', { preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false });
+  if (!gl) throw new Error('no webgl');
+  const sh = (t, src) => { const s2 = gl.createShader(t); gl.shaderSource(s2, src); gl.compileShader(s2); if (!gl.getShaderParameter(s2, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s2)); return s2; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p; varying vec2 v; void main(){ v = vec2(p.x * .5 + .5, .5 - p.y * .5); gl_Position = vec4(p, 0., 1.); }'));
+  gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, BEA_FS));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  for (const [k2, v2] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k2, v2);
+  BEA.gl = gl; BEA.cv = cv; BEA.u = { px: gl.getUniformLocation(pr, 'px'), sm: gl.getUniformLocation(pr, 'sm'), wh: gl.getUniformLocation(pr, 'wh') };
+}
+// 回傳美顏後的畫面（跟原始畫面同比例的畫布）；顯示卡不能用時回傳 null，照原樣畫
+function beautyFrame(c) {
+  if (BEA.failed) return null;
+  try {
+    if (!BEA.gl) beaInit();
+    const el = c.el, sw = c.kind === 'video' ? el.videoWidth : el.width, sh = c.kind === 'video' ? el.videoHeight : el.height;
+    if (!sw || !sh || (c.kind === 'video' && el.readyState < 2)) return null;
+    const k = Math.min(1, 1440 / Math.max(sw, sh)), w = Math.round(sw * k), hh = Math.round(sh * k), b = c.beauty;
+    const key = elId(el) + '|' + (c.kind === 'video' ? el.currentTime : 0) + '|' + b.smooth + '|' + b.white + '|' + w;
+    if (key === BEA.key) return BEA.cv;
+    const gl = BEA.gl;
+    if (BEA.cv.width !== w || BEA.cv.height !== hh) { BEA.cv.width = w; BEA.cv.height = hh; }
+    gl.viewport(0, 0, w, hh);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, el);
+    // 磨皮半徑跟著畫面大小：720p 大約 6 像素
+    const r = Math.max(1, Math.max(w, hh) / 1280) * (0.6 + b.smooth / 100 * 0.9);
+    gl.uniform2f(BEA.u.px, r / w, r / hh); gl.uniform1f(BEA.u.sm, b.smooth / 100); gl.uniform1f(BEA.u.wh, b.white / 100);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    BEA.key = key;
+    return BEA.cv;
+  } catch (e) { BEA.failed = true; return null; }
+}
+function beautyPanel(root, clip) {
+  const b = clip.beauty || { smooth: 0, white: 0 }, on = b.smooth || b.white;
+  const el = group(root, 'clip.beauty', '美顏（磨皮、美白）' + (on ? '（已開啟）' : ''));
+  const set = (k, v) => { clip.beauty = { ...b, ...(clip.beauty || {}), [k]: v }; for (const x of V.clips) if (x !== clip && x.el === clip.el && x.beautyLinked) x.beauty = clip.beauty; drawFrame(); };
+  slider(el, { label: '磨皮', min: 0, max: 100, value: b.smooth, def: 0, onInput: v => set('smooth', v), onEnd: vCommit });
+  slider(el, { label: '美白', min: 0, max: 100, value: b.white, def: 0, onInput: v => set('white', v), onEnd: vCommit });
+  el.append(h('div', { class: 'chips' },
+    h('button', { class: 'btn', text: '一鍵美顏', onclick: () => { clip.beauty = { smooth: 55, white: 30 }; vPanel(); drawFrame(); vCommit(); } }),
+    h('button', { class: 'btn', text: '套用到全部片段', onclick: () => { for (const x of V.clips) x.beauty = { ...(clip.beauty || b) }; drawFrame(); vCommit(); toast('全部片段都套用了一樣的美顏'); } })));
+  el.append(h('p', { class: 'hint', text: '只會柔化皮膚，眼睛、頭髮、背景的細節會保留。預覽和匯出都看得到。' }));
+}
+
+// ── 說話時配樂自動變小聲（ducking）──
+// 哪裡有人說話：錄音、虛擬人聲整段都算；影片片段有自動字幕就用字幕的時間，沒有的話聽音量判斷
+const SPEECH = new WeakMap(), SPEECH_JOB = new WeakMap(), DUCK = { key: '', curve: null }, DUCK_LEVEL = 0.32, DUCK_RATE = 20;
+const duckOn = () => !!V.music && V.duck !== false;
+function speechOf(c) {
+  if (SPEECH.has(c.el)) return Promise.resolve(SPEECH.get(c.el));
+  if (SPEECH_JOB.has(c.el)) return SPEECH_JOB.get(c.el);
+  const job = (async () => {
+    let a = null;
+    try { a = c.file ? await decodeAudio16k(c.file) : null; } catch (e) { a = null; }
+    const FR = 1600, n = a ? Math.floor(a.length / FR) : 0, rms = new Float32Array(n), act = new Uint8Array(n);
+    for (let i = 0; i < n; i++) { let s2 = 0; for (let k = i * FR; k < (i + 1) * FR; k++) s2 += a[k] * a[k]; rms[i] = Math.sqrt(s2 / FR); }
+    if (n) {
+      const so = Array.from(rms).sort((x, y) => x - y), pct = p => so[Math.floor(p * (so.length - 1))];
+      const thr = Math.max(pct(0.2) * 2.5, pct(0.95) * 0.15, 0.01);
+      for (let i = 0; i < n; i++) if (rms[i] >= thr) for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) act[j] = 1;   // 字和字中間的小停頓也算在說話
+    }
+    SPEECH.set(c.el, act);
+    DUCK.key = '';
+    return act;
+  })();
+  SPEECH_JOB.set(c.el, job);
+  return job;
+}
+function duckCurve() {
+  if (DUCK.curve && DUCK.key && performance.now() - DUCK.at < 400) return DUCK.curve;   // 播放時每格都會問：半秒內不重算
+  DUCK.at = performance.now();
+  const key = JSON.stringify([V.clips.map(c => [elId(c.el), c.in, c.out, c.speed, c.vol, SPEECH.has(c.el)]), V.voices.map(v => [v.start, v.dur, v.vol]), V.texts.filter(t => t.auto).map(t => [t.clip, t.at, t.dur])]);
+  if (key === DUCK.key && DUCK.curve) return DUCK.curve;
+  const R = DUCK_RATE, total = totalDur(), n = Math.ceil(total * R) + 2, tgt = new Uint8Array(n);
+  const mark = (t0, t1) => { for (let i = Math.max(0, Math.floor(t0 * R)); i <= Math.min(n - 1, Math.ceil(t1 * R)); i++) tgt[i] = 1; };
+  for (const v of V.voices) if (v.vol > 0.02) mark(v.start, v.start + v.dur);
+  let cs = 0;
+  for (const c of V.clips) {
+    const d = clipDur(c);
+    if (c.kind === 'video' && c.vol > 0.05) {
+      const autos = V.texts.filter(t => t.clip === c.id && t.auto);
+      if (autos.length) for (const t of autos) mark(cs + Math.max(0, t.at - c.in) / c.speed, cs + Math.min(c.out - c.in, t.at + t.dur - c.in) / c.speed);
+      else {
+        const sp = SPEECH.get(c.el);
+        if (sp) { for (let i = Math.floor(cs * R); i < Math.min(n, (cs + d) * R); i++) { const src = c.in + (i / R - cs) * c.speed, j = Math.floor(src * 10); if (sp[j]) tgt[i] = 1; } }
+        else speechOf(c);
+      }
+    }
+    cs += d;
+  }
+  // 往前多看 0.2 秒（說話前就開始降），降得快、回來得慢，聽起來自然
+  const g = new Float32Array(n);
+  let cur = 1;
+  for (let i = 0; i < n; i++) {
+    let want = 1;
+    for (let j = i; j < Math.min(n, i + 4); j++) if (tgt[j]) { want = DUCK_LEVEL; break; }
+    cur += (want - cur) * (want < cur ? 0.3 : 0.06);
+    g[i] = cur;
+  }
+  DUCK.key = key; DUCK.curve = g;
+  return g;
+}
+function duckAt(t) {
+  if (!duckOn()) return 1;
+  const g = duckCurve();
+  return g[clamp(Math.round(t * DUCK_RATE), 0, g.length - 1)];
+}
+async function duckReady() {
+  if (!duckOn()) return;
+  await Promise.all(V.clips.filter(c => c.kind === 'video' && c.vol > 0.05 && !V.texts.some(t => t.clip === c.id && t.auto)).map(speechOf));
+  DUCK.key = '';
+}
+
+// ── 影片封面：自動挑幾個好看的畫面，加上大標題，匯出成封面圖 ──
+const COVER = { shots: [], pick: 0, title: '', sub: '', style: 'pop', size: 'yt' };
+const COVER_SIZES = [['yt', 'YouTube 16:9', 1280, 720], ['v', '直式 9:16', 1080, 1920], ['sq', '方形 1:1', 1080, 1080], ['ig', 'IG 4:5', 1080, 1350]];
+const COVER_STYLES = [['pop', '粗體黃字'], ['bar', '白字底條'], ['side', '左側大字'], ['clean', '簡約細字']];
+async function grabFrameAt(t, res) {
+  seek(t);
+  for (let i = 0; i < 60; i++) {
+    await new Promise(r => setTimeout(r, 25));
+    const L = locate(Math.min(t, Math.max(0, totalDur() - 0.001)));
+    if (!L.clip || L.clip.kind !== 'video' || (L.clip.el.readyState >= 2 && !L.clip.el.seeking)) break;
+  }
+  const r0 = V.res;
+  V.clean = true; V.res = res; setVideoSize();
+  const shot = cloneCanvas(VC);
+  V.clean = false; V.res = r0; setVideoSize();
+  return shot;
+}
+// 清楚（邊緣多）、亮度適中、顏色鮮豔的畫面分數高
+function frameScore(cv) {
+  const w = 160, hh = Math.round(160 * cv.height / cv.width), s = mk(w, hh), x = s.getContext('2d', { willReadFrequently: true });
+  x.drawImage(cv, 0, 0, w, hh);
+  const d = x.getImageData(0, 0, w, hh).data, g = new Float32Array(w * hh);
+  let lum = 0, col = 0;
+  for (let i = 0; i < g.length; i++) { const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2]; g[i] = 0.299 * r + 0.587 * gg + 0.114 * b; lum += g[i]; col += Math.max(r, gg, b) - Math.min(r, gg, b); }
+  lum /= g.length; col /= g.length;
+  let lap = 0;
+  for (let y = 1; y < hh - 1; y++) for (let xx = 1; xx < w - 1; xx++) { const i = y * w + xx, v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; lap += v * v; }
+  lap /= (w - 2) * (hh - 2);
+  const expo = Math.exp(-Math.pow((lum - 125) / 70, 2));
+  return Math.sqrt(lap) * expo * (0.6 + col / 120);
+}
+async function openCoverMaker() {
+  if (!V.clips.length) { toast('先加入影片或圖片'); return; }
+  pause();
+  const total = totalDur(), t0 = V.t, n = Math.min(12, Math.max(4, Math.round(total / 1.5))), cand = [];
+  aiStatus('正在挑選好看的畫面…', 0);
+  try {
+    for (let i = 0; i < n; i++) {
+      const t = total * (0.04 + 0.92 * i / Math.max(1, n - 1));
+      const shot = await grabFrameAt(t, 360);
+      cand.push({ t, shot, score: frameScore(shot) });
+      aiStatus('正在挑選好看的畫面…', (i + 1) / n);
+    }
+  } finally { aiStatus(null); }
+  // 分數高的優先，但彼此至少隔一段時間，才不會六張都差不多
+  cand.sort((a, b) => b.score - a.score);
+  const picks = [];
+  for (const c of cand) if (picks.length < 6 && picks.every(p => Math.abs(p.t - c.t) > total / 10)) picks.push(c);
+  for (const c of cand) if (picks.length < Math.min(6, cand.length) && !picks.includes(c)) picks.push(c);
+  COVER.shots = picks; COVER.pick = 0;
+  if (!COVER.title) { const tx = V.texts.find(t => !t.auto && !t.sticker && t.text && t.text !== '輸入文字'); COVER.title = tx ? tx.text.split('\n')[0] : ''; }
+  seek(t0);
+  coverDialog();
+}
+function drawCover(cv, shot) {
+  const [, , W, H] = COVER_SIZES.find(s2 => s2[0] === COVER.size), x = cv.getContext('2d');
+  cv.width = W; cv.height = H;
+  const s = Math.max(W / shot.width, H / shot.height);
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(shot, (W - shot.width * s) / 2, (H - shot.height * s) / 2, shot.width * s, shot.height * s);
+  const title = COVER.title.trim(), sub = COVER.sub.trim(), fam = FONTS.hei[1], st = COVER.style;
+  if (!title && !sub) return;
+  const fit = (txt, size, maxW, weight) => { x.font = weight + ' ' + size + 'px ' + fam; const w = x.measureText(txt).width; return w > maxW ? size * maxW / w : size; };
+  const lines = title.split('\n').filter(Boolean), base = Math.min(W, H);
+  x.textBaseline = 'middle'; x.lineJoin = 'round';
+  if (st === 'pop') {
+    // 粗黃字＋黑邊，畫面下方加一點暗，字比較跳
+    const g = x.createLinearGradient(0, H * 0.45, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.55)'); x.fillStyle = g; x.fillRect(0, H * 0.45, W, H * 0.55);
+    let size = Math.min(...lines.map(l => fit(l, base * 0.16, W * 0.88, 900)), base * 0.16);
+    x.font = '900 ' + size + 'px ' + fam; x.textAlign = 'center';
+    const y0 = H * 0.8 - (lines.length - 1) * size * 1.12 - (sub ? size * 0.5 : 0);
+    lines.forEach((l, i) => { const y = y0 + i * size * 1.12; x.lineWidth = size * 0.2; x.strokeStyle = '#111'; x.strokeText(l, W / 2, y); x.fillStyle = '#ffd400'; x.fillText(l, W / 2, y); });
+    if (sub) { const ss = fit(sub, size * 0.45, W * 0.8, 700); x.font = '700 ' + ss + 'px ' + fam; x.lineWidth = ss * 0.18; x.strokeText(sub, W / 2, y0 + lines.length * size * 1.12); x.fillStyle = '#fff'; x.fillText(sub, W / 2, y0 + lines.length * size * 1.12); }
+  } else if (st === 'bar') {
+    let size = Math.min(...lines.map(l => fit(l, base * 0.11, W * 0.8, 800)), base * 0.11);
+    x.font = '800 ' + size + 'px ' + fam; x.textAlign = 'center';
+    const lh = size * 1.3, bh = lines.length * lh + (sub ? size * 0.9 : 0) + size * 0.6, by = H - bh - H * 0.07;
+    x.fillStyle = 'rgba(12,12,16,.78)'; roundRectPath(x, W * 0.06, by, W * 0.88, bh, size * 0.3); x.fill();
+    x.fillStyle = '#ff6f91'; x.fillRect(W * 0.06, by, W * 0.88, Math.max(4, size * 0.08));
+    lines.forEach((l, i) => { x.fillStyle = '#fff'; x.fillText(l, W / 2, by + size * 0.3 + lh * (i + 0.5)); });
+    if (sub) { const ss = fit(sub, size * 0.5, W * 0.8, 500); x.font = '500 ' + ss + 'px ' + fam; x.fillStyle = '#ddd'; x.fillText(sub, W / 2, by + size * 0.3 + lh * lines.length + size * 0.35); }
+  } else if (st === 'side') {
+    const g = x.createLinearGradient(0, 0, W * 0.75, 0); g.addColorStop(0, 'rgba(0,0,0,.72)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W * 0.75, H);
+    let size = Math.min(...lines.map(l => fit(l, base * 0.15, W * 0.55, 900)), base * 0.15);
+    x.font = '900 ' + size + 'px ' + fam; x.textAlign = 'left';
+    const y0 = H / 2 - (lines.length - 1) * size * 0.6 - (sub ? size * 0.4 : 0), x0 = W * 0.07;
+    x.fillStyle = '#ff6f91'; x.fillRect(x0, y0 - size * 0.75, size * 0.9, size * 0.12);
+    lines.forEach((l, i) => { x.fillStyle = '#fff'; x.fillText(l, x0, y0 + i * size * 1.15); });
+    if (sub) { const ss = fit(sub, size * 0.38, W * 0.55, 500); x.font = '500 ' + ss + 'px ' + fam; x.fillStyle = '#e8e8e8'; x.fillText(sub, x0, y0 + lines.length * size * 1.15); }
+  } else {
+    let size = Math.min(...lines.map(l => fit(l, base * 0.09, W * 0.8, 500)), base * 0.09);
+    x.font = '500 ' + size + 'px ' + FONTS.ming[1]; x.textAlign = 'center';
+    x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = size * 0.4;
+    const y0 = H / 2 - (lines.length - 1) * size * 0.65;
+    lines.forEach((l, i) => { x.fillStyle = '#fff'; x.fillText(l, W / 2, y0 + i * size * 1.3); });
+    if (sub) { const ss = size * 0.42; x.font = '400 ' + ss + 'px ' + fam; x.fillText(sub.split('').join(' '), W / 2, y0 + lines.length * size * 1.3 + ss * 0.2); }
+    x.shadowBlur = 0;
+  }
+}
+function coverDialog() {
+  const card = $('#dlgCard'), close = () => { $('#dlg').hidden = true; card.style.maxWidth = ''; };
+  card.style.maxWidth = '720px';
+  const prev = h('canvas', { class: 'cover-prev' }), redraw = () => drawCover(prev, COVER.shots[COVER.pick].shot);
+  const thumbs = h('div', { class: 'cover-thumbs' }, COVER.shots.map((s2, i) => {
+    const b = h('button', { class: 'cover-thumb', 'aria-pressed': String(i === COVER.pick), title: '用這個畫面', onclick: () => { COVER.pick = i; $$('.cover-thumb', thumbs).forEach((x, j) => x.setAttribute('aria-pressed', String(j === i))); redraw(); } });
+    b.append(s2.shot);
+    return b;
+  }));
+  const ti = h('textarea', { id: 'coverTitle', rows: 2, placeholder: '大標題（可以換行）' }); ti.value = COVER.title;
+  ti.addEventListener('input', () => { COVER.title = ti.value; redraw(); });
+  const si = h('input', { id: 'coverSub', type: 'text', placeholder: '小標題（可不填）' }); si.value = COVER.sub;
+  si.addEventListener('input', () => { COVER.sub = si.value; redraw(); });
+  const styleBox = h('div'), sizeBox = h('div');
+  chips(styleBox, COVER_STYLES, COVER.style, v => { COVER.style = v; redraw(); });
+  chips(sizeBox, COVER_SIZES.map(s2 => [s2[0], s2[1]]), COVER.size, v => { COVER.size = v; redraw(); });
+  card.replaceChildren(h('h2', { text: '製作影片封面' }), h('p', { class: 'hint', text: '已經幫你挑出比較清楚、好看的畫面，點一張來用：' }), thumbs,
+    h('div', { class: 'cover-main' }, prev, h('div', { class: 'cover-side' },
+      h('label', { class: 'field', for: 'coverTitle' }, '標題', ti), h('label', { class: 'field', for: 'coverSub' }, '小標題', si),
+      h('h3', { text: '樣式' }), styleBox, h('h3', { text: '尺寸' }), sizeBox)),
+    h('div', { class: 'actions' }, h('button', { class: 'btn', text: '關閉', onclick: close }),
+      h('button', {
+        class: 'btn primary', text: '匯出封面', onclick: async () => {
+          // 匯出用高解析度重新擷取那一格
+          const t = COVER.shots[COVER.pick].t;
+          close();
+          aiStatus('正在產生封面…', 1);
+          const hi = await grabFrameAt(t, 1440), out = mk(4, 4);
+          drawCover(out, hi);
+          aiStatus(null);
+          out.toBlob(b => saveFile('影片封面.jpg', b), 'image/jpeg', 0.93);
+        }
+      })));
+  $('#dlg').hidden = false;
+  if (document.fonts && document.fonts.load) document.fonts.load('900 40px ' + FONTS.hei[1], COVER.title || '標題').then(redraw, redraw); else redraw();
+  redraw();
+}
+
+// ── 變速曲線：同一段影片「快→慢→快」等，重新產生一支影片（中間慢的地方用前後兩格混合，看起來比較順）──
+const RAMPS = [['smf', '快→慢→快'], ['slow', '漸漸變慢'], ['fast', '漸漸變快'], ['bullet', '子彈時間']];
+const rampRate = (k, u) => k === 'smf' ? 1.8 - 1.5 * Math.pow(Math.sin(Math.PI * u), 2) : k === 'slow' ? 1.6 - 1.3 * u : k === 'fast' ? 0.3 + 1.3 * u : 1.15 - 0.95 * Math.exp(-Math.pow((u - 0.5) / 0.1, 2));
+async function rampClip(c, kind) {
+  if (c.kind !== 'video') { toast('變速曲線只能用在影片片段'); return; }
+  if (!canReencode() || vpBusy()) return;
+  const len = c.out - c.in;
+  if (len > 40) { toast('變速曲線一次最多 40 秒，請先把片段修剪短一點', 5000); return; }
+  if (len < 1) { toast('片段太短了，至少要 1 秒'); return; }
+  pause();
+  VP.busy = true; VP.cancel = false;
+  const t0 = performance.now();
+  try {
+    const v = await vpVideo(c), fps = 30, n = Math.max(2, Math.round(len * fps));
+    const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * k / 2) * 2, hh = Math.round(v.videoHeight * k / 2) * 2;
+    const cv = mk(w, hh), x = cv.getContext('2d'), frames = [];
+    try {
+      for (let i = 0; i < n; i++) {
+        if (VP.cancel) throw new Error('cancelled');
+        await vpSeek(v, c.in + (i + 0.5) / fps);
+        x.drawImage(v, 0, 0, w, hh);
+        frames.push(await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92)));
+        if (i % 5 === 0) aiStatus('正在讀取每一格畫面…' + vpEta(t0, i / n * 0.6), i / n * 0.6);
+      }
+    } finally { vpDrop(v); }
+    // 依速度曲線決定每一格輸出要用原本的第幾格（可以是小數，小數就混合前後兩格）
+    const fi = [];
+    for (let u = 0; u < 1 && fi.length < 30 * 120;) { fi.push(u * (n - 1)); u += rampRate(kind, u) / (fps * len); }
+    fi.push(n - 1);
+    const enc = await mp4Writer(w, hh, fps, false), bm = new Map(), get = async i => { if (!bm.has(i)) { if (bm.size > 3) { const [k0, b0] = bm.entries().next().value; b0.close(); bm.delete(k0); } bm.set(i, await createImageBitmap(frames[i])); } return bm.get(i); };
+    for (let j = 0; j < fi.length; j++) {
+      if (VP.cancel) throw new Error('cancelled');
+      const a = Math.floor(fi[j]), b = Math.min(n - 1, a + 1), g = fi[j] - a;
+      x.globalAlpha = 1; x.drawImage(await get(a), 0, 0);
+      if (g > 0.08 && b !== a) { x.globalAlpha = g; x.drawImage(await get(b), 0, 0); x.globalAlpha = 1; }
+      await enc.add(cv);
+      if (j % 5 === 0) aiStatus('正在套用變速曲線…', 0.6 + j / fi.length * 0.38);
+    }
+    for (const b of bm.values()) b.close();
+    const buf = await enc.finish(null);
+    aiStatus(null);
+    const outAt = src => { const idx = (src - c.in) * fps; let j = 0; while (j < fi.length - 1 && fi[j] < idx) j++; return j / fps; };
+    await replaceClip(c, buf, '變速_' + c.name.replace(/\.[^.]+$/, '') + '.mp4', t => {
+      if (t.auto) return null;   // 聲音拿掉了，自動字幕也拿掉
+      const a = outAt(t.at), e = outAt(t.at + t.dur);
+      t.at = a; t.dur = Math.max(0.5, e - a);
+      return true;
+    });
+    const nc = V.clips.find(q => q.id === V.sel);
+    if (nc) { nc.speed = 1; nc.vol = 0; rebuildTL(); vPanel(); vCommit(); }
+    toast('已套用「' + RAMPS.find(r => r[0] === kind)[1] + '」。變速的影片聲音會變怪，已經拿掉，建議加上配樂。不滿意可以按復原。', 6000);
+  } catch (e) {
+    aiStatus(null);
+    if (e.message !== 'cancelled') toast('變速曲線失敗：這個影片格式沒辦法逐格讀取，或瀏覽器不支援影片編碼。', 6000);
+  }
+  VP.busy = false;
+}
+
+// ── 自動剪精華：聽音量、看畫面動作，挑出最精彩的幾段接起來 ──
+async function highlightClip(c, target) {
+  if (c.kind !== 'video') { toast('自動剪精華只能用在影片片段'); return; }
+  if (vpBusy()) return;
+  const len = c.out - c.in;
+  if (len < target * 1.3) { toast('這段影片只有 ' + Math.round(len) + ' 秒，不用剪精華；可以選比較短的長度', 5000); return; }
+  pause();
+  VP.busy = true; VP.cancel = false;
+  const t0 = performance.now();
+  try {
+    const STEP = 0.5, n = Math.floor(len / STEP);
+    aiStatus('正在聽影片的聲音…', 0.02);
+    let a = null;
+    try { a = c.file ? await decodeAudio16k(c.file) : null; } catch (e) { a = null; }
+    const loud = new Float32Array(n);
+    if (a) for (let i = 0; i < n; i++) { const s0 = Math.floor((c.in + i * STEP) * 16000), s1 = Math.min(a.length, s0 + 8000); let s2 = 0; for (let k = s0; k < s1; k++) s2 += a[k] * a[k]; loud[i] = Math.sqrt(s2 / Math.max(1, s1 - s0)); }
+    const v = await vpVideo(c), cv = mk(4, 4), motion = new Float32Array(n);
+    let prev = null;
+    try {
+      for (let i = 0; i < n; i++) {
+        if (VP.cancel) throw new Error('cancelled');
+        await vpSeek(v, c.in + i * STEP + STEP / 2);
+        const g = gray(v, 96, cv);
+        if (prev) { let d = 0; for (let k = 0; k < g.g.length; k++) d += Math.abs(g.g[k] - prev.g[k]); motion[i] = d / g.g.length; }
+        prev = g;
+        aiStatus('正在找最精彩的片段…' + vpEta(t0, i / n), 0.05 + i / n * 0.9);
+      }
+    } finally { vpDrop(v); }
+    if (n > 1) motion[0] = motion[1];
+    // 正規化後加權，再用 2 秒平滑；太大的動作（換場、甩鏡）不要算太多
+    const norm = arr => { const so = Array.from(arr).sort((x, y) => x - y), lo = so[Math.floor(so.length * 0.1)], hi = so[Math.floor(so.length * 0.95)] || 1; return Array.from(arr, x => clamp((x - lo) / Math.max(1e-6, hi - lo), 0, 1)); };
+    const L2 = norm(loud), M2 = norm(motion.map(m => Math.min(m, 40))), raw = L2.map((l, i) => (a ? 0.55 * l : 0) + (a ? 0.45 : 1) * M2[i]);
+    const score = raw.map((_, i) => { let s2 = 0, k = 0; for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) { s2 += raw[j]; k++; } return s2 / k; });
+    const seg = target <= 15 ? 2.5 : target <= 30 ? 3.5 : 5, segN = Math.round(seg / STEP), used = new Uint8Array(n), picks = [];
+    let total = 0;
+    while (total < target - 0.5) {
+      let best = -1, bi = -1;
+      for (let i = 0; i + segN <= n; i++) {
+        let ok = true, s2 = 0;
+        for (let j = Math.max(0, i - 2); j < Math.min(n, i + segN + 2); j++) if (used[j]) { ok = false; break; }
+        if (!ok) continue;
+        for (let j = i; j < i + segN; j++) s2 += score[j];
+        if (s2 > best) { best = s2; bi = i; }
+      }
+      if (bi < 0) break;
+      for (let j = bi; j < bi + segN; j++) used[j] = 1;
+      // 起點、終點往附近比較安靜的地方挪一點，才不會切在一句話中間
+      const quiet = (i0, dir) => { let bj = i0, bl = Infinity; for (let d = 0; d <= 2; d++) { const j = clamp(i0 + d * dir, 0, n - 1); if (loud[j] < bl) { bl = loud[j]; bj = j; } } return bj; };
+      const s0 = quiet(bi, -1), s1 = Math.max(s0 + 2, quiet(bi + segN, 1));
+      picks.push([c.in + s0 * STEP, Math.min(c.out, c.in + s1 * STEP)]);
+      total += (s1 - s0) * STEP;
+    }
+    aiStatus(null);
+    if (!picks.length) { toast('找不到明顯的精彩片段'); VP.busy = false; return; }
+    picks.sort((x, y) => x[0] - y[0]);
+    const pieces = picks.map(([s0, e0], i) => ({ ...c, id: ++vid, in: s0, out: e0, cap: { ...c.cap }, trans: i ? 'fade' : c.trans, fadeIn: !i && c.fadeIn, fadeOut: i === picks.length - 1 && c.fadeOut, fade: false }));
+    V.texts = V.texts.filter(t => {
+      if (t.clip !== c.id) return true;
+      const own = pieces.find(q => t.at >= q.in && t.at < q.out);
+      if (!own) return false;
+      t.clip = own.id;
+      return true;
+    });
+    V.clips.splice(V.clips.indexOf(c), 1, ...pieces);
+    V.sel = null;
+    rebuildTL(); vPanel(); seek(clipStart(pieces[0])); vCommit();
+    toast('已剪成 ' + Math.round(pieces.reduce((s2, p) => s2 + clipDur(p), 0)) + ' 秒精華（' + pieces.length + ' 段，中間用淡化接起來）。不滿意可以按復原。', 6000);
+  } catch (e) {
+    aiStatus(null);
+    if (e.message !== 'cancelled') toast('自動剪精華失敗：這個影片格式沒辦法逐格讀取', 5000);
+  }
+  VP.busy = false;
+}
+
+// ── 全景接圖：左右連續拍的照片自動對齊、接成一張，接縫用漸層融合、亮度自動調一致 ──
+function panoGray(cv, hh) {
+  const w = Math.max(8, Math.round(cv.width * hh / cv.height)), s = mk(w, hh), x = s.getContext('2d', { willReadFrequently: true });
+  x.drawImage(cv, 0, 0, w, hh);
+  const d = x.getImageData(0, 0, w, hh).data, g = new Float32Array(w * hh);
+  for (let i = 0; i < g.length; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  return { g, w, h: hh };
+}
+// B 接在 A 的右邊：找重疊寬度 ov 和上下位移 dy（都是灰階縮圖的像素），回傳相關係數最高的
+function panoMatch(A, B) {
+  let best = { score: -2, ov: 0, dy: 0 };
+  const H = A.h, maxDy = Math.round(H * 0.08);
+  const ncc = (ov, dy, step) => {
+    let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
+    const ax0 = A.w - ov;
+    for (let y = Math.max(0, dy) + 2; y < Math.min(H, H + dy) - 2; y += step) for (let x = 2; x < ov - 2; x += step) {
+      const a = A.g[y * A.w + ax0 + x], b = B.g[(y - dy) * B.w + x];
+      sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; n++;
+    }
+    if (n < 50) return -2;
+    const cov = sab / n - (sa / n) * (sb / n), va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+    return cov / Math.sqrt(Math.max(1e-6, va * vb));
+  };
+  const lo = Math.round(Math.min(A.w, B.w) * 0.1), hi = Math.round(Math.min(A.w, B.w) * 0.8);
+  for (let ov = lo; ov <= hi; ov += 3) for (let dy = -maxDy; dy <= maxDy; dy += 3) { const s2 = ncc(ov, dy, 3); if (s2 > best.score) best = { score: s2, ov, dy }; }
+  const c0 = best;
+  for (let ov = c0.ov - 3; ov <= c0.ov + 3; ov++) for (let dy = c0.dy - 3; dy <= c0.dy + 3; dy++) { if (ov < lo || ov > hi) continue; const s2 = ncc(ov, dy, 2); if (s2 > best.score) best = { score: s2, ov, dy }; }
+  return best;
+}
+async function stitchPanorama(cvs) {
+  const H0 = Math.min(1600, ...cvs.map(c => c.height));
+  const imgs = cvs.map(c => { const w = Math.round(c.width * H0 / c.height), o = mk(w, H0), x = o.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, w, H0); return o; });
+  const GH = 240, k = H0 / GH, grays = imgs.map(c => panoGray(c, GH));
+  // 照放進來的順序和反過來（從右往左拍的）都試，選對得比較好的
+  const chain = order => { const m = []; for (let i = 0; i < order.length - 1; i++) m.push(panoMatch(grays[order[i]], grays[order[i + 1]])); return m; };
+  let order = imgs.map((_, i) => i), m = chain(order);
+  const avg = a => a.reduce((s2, x) => s2 + x.score, 0) / a.length;
+  { const r = order.slice().reverse(), m2 = chain(r); if (avg(m2) > avg(m) + 0.01) { order = r; m = m2; } }
+  if (m.some(x => x.score < 0.35)) return { fail: true, score: avg(m) };
+  // 位置與亮度
+  const pos = [{ x: 0, y: 0, gain: 1 }];
+  for (let i = 0; i < m.length; i++) {
+    const A = imgs[order[i]], p = pos[i], ov = Math.round(m[i].ov * k), dy = Math.round(m[i].dy * k);
+    const ga = grays[order[i]], gb = grays[order[i + 1]], ovg = m[i].ov;
+    let sa = 0, sb = 0;
+    for (let y = 0; y < GH; y += 2) for (let x = 0; x < ovg; x += 2) { sa += ga.g[y * ga.w + ga.w - ovg + x]; sb += gb.g[clamp(y - m[i].dy, 0, GH - 1) * gb.w + x]; }
+    pos.push({ x: p.x + A.width - ov, y: p.y + dy, gain: p.gain * clamp(sa / Math.max(1, sb), 0.7, 1.4), ov });
+  }
+  const minY = Math.min(...pos.map(p => p.y)), maxY = Math.max(...pos.map(p => p.y));
+  const W = pos[pos.length - 1].x + imgs[order[order.length - 1]].width, HH = H0 - (maxY - minY);
+  const out = mk(W, HH), ox = out.getContext('2d');
+  for (let i = 0; i < order.length; i++) {
+    const im = imgs[order[i]], p = pos[i], layer = mk(im.width, im.height), lx = layer.getContext('2d');
+    if (HAS_FILTER && Math.abs(p.gain - 1) > 0.02) lx.filter = 'brightness(' + p.gain.toFixed(3) + ')';
+    lx.drawImage(im, 0, 0); lx.filter = 'none';
+    if (i > 0) {
+      // 接縫：重疊區從左到右漸漸蓋上去
+      const ov = pos[i].ov, g = lx.createLinearGradient(0, 0, ov, 0);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+      // destination-in 會把沒畫到的地方全部清掉，所以用一個橫跨整張的漸層一次畫完（過了重疊區就是全不透明）
+      lx.globalCompositeOperation = 'destination-in';
+      lx.fillStyle = g; lx.fillRect(0, 0, im.width, im.height);
+      lx.globalCompositeOperation = 'source-over';
+    }
+    ox.drawImage(layer, p.x, p.y - maxY);
+  }
+  return { cv: out, score: avg(m) };
+}
+async function makePanorama() {
+  const cvs = C.imgs.filter(it => !it.vid).map(it => it.cv);
+  if (cvs.length < 2) { toast('全景接圖要 2 張以上的照片'); return; }
+  aiStatus('正在對齊照片、接成全景圖…', 1);
+  await new Promise(r => setTimeout(r, 30));
+  let res;
+  try { res = await stitchPanorama(cvs); } catch (e) { res = { fail: true }; }
+  aiStatus(null);
+  if (res.fail) { toast('照片之間找不到重疊的地方，接不起來。請用同一個位置左右轉動拍、每張重疊三分之一左右。', 7000); return; }
+  setMode('photo'); setPhotoImage(res.cv); showTool('crop');
+  toast('全景圖接好了！可以在這裡裁切、調色後匯出。', 5000);
 }

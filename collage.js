@@ -186,7 +186,7 @@ async function collageVideoItem(f) {
   await waitSeek(v, Math.min(0.1, (isFinite(v.duration) && v.duration) ? v.duration / 2 : 0.1));
   const vw = v.videoWidth || 16, vh = v.videoHeight || 9, s = Math.min(1, 1280 / Math.max(vw, vh));
   const cv = mk(Math.round(vw * s), Math.round(vh * s));
-  const it = { cv, vid: v, ox: 0.5, oy: 0.5, zoom: 1, poster: false };
+  const it = { cv, vid: v, file: f, ox: 0.5, oy: 0.5, zoom: 1, poster: false };
   const grab = () => {
     if (it.poster || v.readyState < 2) return;
     try { cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height); it.poster = true; } catch (e) { /* 下次再試 */ }
@@ -339,6 +339,11 @@ function collagePanel() {
   if (isStitch()) { layHead.hidden = lay.hidden = true; el.append(h('p', { text: '長圖拼接會讓每張照片保持原本的比例，依序接起來，適合拼對話截圖或步驟圖。' })); }
   el = group(root, 'col.ratio', '畫布比例');
   chips(el, Object.keys(RATIOS).map(k => [k, k]).concat([['v', '直向長圖'], ['h', '橫向長圖']]), C.ratio, v => { C.ratio = v; collagePanel(); drawCollage(); });
+  if (typeof makePanorama === 'function' && C.imgs.filter(it => !it.vid).length >= 2) {
+    el = group(root, 'col.pano', '全景接圖');
+    el.append(h('button', { class: 'btn wide', text: '把照片接成一張全景圖', onclick: makePanorama }));
+    el.append(h('p', { class: 'hint', text: '站在同一個位置、左右轉動拍的幾張照片，會自動對齊、接縫融合成一張超寬的全景照。' }));
+  }
   el = group(root, 'col.gap', '間距與圓角');
   slider(el, { label: '間距', min: 0, max: 8, step: 0.5, value: C.gap, def: 0, onInput: v => { C.gap = v; drawCollage(); } });
   slider(el, { label: '圓角', min: 0, max: 12, step: 0.5, value: C.radius, def: 0, onInput: v => { C.radius = v; drawCollage(); } });

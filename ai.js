@@ -46,7 +46,7 @@ async function getSession(url, budget, gpu) {
   return s;
 }
 async function loadOrt() {
-  if (!ORT) { ORT = await import(ORT_URL + 'ort.min.mjs'); ORT.env.wasm.wasmPaths = ORT_URL; ORT.env.logLevel = 'error'; }
+  if (!ORT) { ORT = await import(ORT_URL + 'ort.min.mjs'); ORT.env.wasm.wasmPaths = ORT_URL; ORT.env.logLevel = 'error'; ORT.env.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); }
 }
 const ORT_OPTS = { executionProviders: ['wasm'], enableCpuMemArena: false, enableMemPattern: false };
 const pipes = {};
@@ -79,7 +79,7 @@ self.onmessage = async e => {
   const m = e.data;
   try {
     if (m.type === 'matte') {
-      if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; }
+      if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; try { TF.env.backends.onnx.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); } catch (e) { /* 舊版沒有 */ } }
       if (!pipes[m.model]) {
         pipes[m.model] = await TF.pipeline('background-removal', m.model, {
           dtype: 'fp32',
@@ -159,7 +159,7 @@ self.onmessage = async e => {
       post({ type: 'done', out, ep: s.ep || 'wasm', gpuErr: self.gpuErr || '' }, tr.filter((b, i) => tr.indexOf(b) === i));
     } else if (m.type === 'depth') {
       // 景深：Depth Anything V2 small（q8 約 27MB），數字越大越近
-      if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; }
+      if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; try { TF.env.backends.onnx.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); } catch (e) { /* 舊版沒有 */ } }
       if (!pipes.depth) pipes.depth = await TF.pipeline('depth-estimation', 'onnx-community/depth-anything-v2-small', {
         dtype: 'q8', progress_callback: p => { if (p.status === 'progress' && p.file && p.file.endsWith('.onnx')) post({ type: 'download', progress: (p.progress || 0) / 100 }); }
       });
@@ -169,7 +169,7 @@ self.onmessage = async e => {
       post({ type: 'done', depth, w, h: hh }, [depth.buffer]);
     } else if (m.type === 'skyseg') {
       // 天空：SegFormer（ADE20K 場景分割，第 2 類是天空）
-      if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; }
+      if (!TF) { TF = await import(TF_URL); TF.env.allowLocalModels = false; try { TF.env.backends.onnx.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); } catch (e) { /* 舊版沒有 */ } }
       if (!pipes.sky) pipes.sky = await TF.pipeline('image-segmentation', 'Xenova/segformer-b2-finetuned-ade-512-512', {
         dtype: 'q8', progress_callback: p => { if (p.status === 'progress' && p.file && p.file.endsWith('.onnx')) post({ type: 'download', progress: (p.progress || 0) / 100 }); }
       });

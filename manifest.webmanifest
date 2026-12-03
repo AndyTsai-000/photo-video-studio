@@ -1,0 +1,16 @@
+{
+  "name": "映刻 Studio",
+  "short_name": "映刻",
+  "description": "修圖、拼圖、剪輯、AI 影片，一個網站全部搞定",
+  "start_url": "./?source=app",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f0e13",
+  "theme_color": "#0f0e13",
+  "lang": "zh-TW",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

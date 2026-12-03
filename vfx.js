@@ -217,7 +217,7 @@ async function addOverlayFile(file, opts) {
       o = { kind: 'image', el: cv, srcDur: 3600, out: Math.min(5, Math.max(1, totalDur() - V.t)) };
     }
   } catch (e) { toast(e.message || ('無法讀取 ' + f.name), 4000); return; }
-  Object.assign(o, { id: ++vid, name: f.name, start: clamp(V.t, 0, Math.max(0, totalDur() - 0.5)), in: 0, x: 0.73, y: 0.3, size: 0.38, key: 'none', shape: 'round', vol: 1 }, opts || {});
+  Object.assign(o, { file: f, id: ++vid, name: f.name, start: clamp(V.t, 0, Math.max(0, totalDur() - 0.5)), in: 0, x: 0.73, y: 0.3, size: 0.38, key: 'none', shape: 'round', vol: 1 }, opts || {});
   if (opts && o.kind === 'video') { o.out = Math.min(o.srcDur, Math.max(0.5, totalDur() - o.start)); setGain(o.el, o.vol); }
   V.overlays.push(o);
   V.selOver = o.id; V.sel = V.selText = V.selVoice = null;
@@ -379,6 +379,10 @@ function smartPanel(root, clip) {
   if (clip.kind === 'video') {
     el.append(h('button', { class: 'btn primary wide', text: '剪掉停頓和贅字', title: '自動找出沒說話的空白和「嗯、呃」，直接剪掉', onclick: () => cutPausesUI([clip], V.gapLen || 0.7) }));
     chips(el, [[0.4, '剪得緊湊'], [0.7, '適中'], [1.2, '只剪長停頓']], V.gapLen || 0.7, v => { V.gapLen = v; });
+    if (typeof highlightClip === 'function') {
+      el.append(h('h3', { text: '自動剪精華（挑最精彩的段落）' }));
+      chips(el, [[15, '15 秒'], [30, '30 秒'], [60, '60 秒']], '', v => highlightClip(clip, v));
+    }
   }
   el.append(h('button', {
     class: 'btn wide', 'aria-pressed': String(!!clip.follow), text: clip.follow ? '畫面跟著人物移動：開' : '畫面跟著人物移動：關',
@@ -394,6 +398,7 @@ function smartPanel(root, clip) {
       h('button', { class: 'btn', text: '倒轉播放', onclick: () => reverseClip(clip, 'rev') }),
       h('button', { class: 'btn', text: '來回播放', title: '先正著播再倒回來，像 Boomerang', onclick: () => reverseClip(clip, 'boom') })));
   }
+  if (typeof beautyPanel === 'function') beautyPanel(root, clip);
   if (typeof blurPanel === 'function') blurPanel(root, clip);
   if (typeof animeClip === 'function') {
     el = group(root, 'clip.anime', '動漫風' + (clip.anime ? '（已套用）' : ''));

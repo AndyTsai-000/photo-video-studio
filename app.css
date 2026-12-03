@@ -975,3 +975,27 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .rec-bar .rec-time { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 @keyframes recblink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .rec-bar .rec-dot { animation: none; } }
+
+/* v78：首頁「繼續上次的作品」 */
+.draft-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-bottom: 6px; }
+.draft-card { position: relative; display: flex; }
+.draft-open { flex: 1; display: flex; align-items: center; gap: 12px; padding: 10px 40px 10px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; color: var(--fg); font: inherit; cursor: pointer; text-align: left; min-width: 0; transition: border-color .15s, background .15s; }
+.draft-open:hover { border-color: var(--accent); background: var(--raised); }
+.draft-open img, .draft-ph { width: 64px; height: 48px; object-fit: cover; border-radius: 8px; flex: none; background: var(--raised); }
+.draft-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.draft-t b { font-size: 14px; }
+.draft-t small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.draft-x { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); font-size: 18px; cursor: pointer; }
+.draft-x:hover { background: rgba(255, 255, 255, .08); color: var(--fg); }
+.sticker-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; margin-bottom: 8px; }
+.sticker-grid .btn { padding: 6px 0; font-size: 18px; min-height: 0; line-height: 1.2; }
+@media (max-width: 760px) { .sticker-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+/* 影片封面 */
+.cover-thumbs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 8px 0 12px; }
+.cover-thumb { padding: 0; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: none; cursor: pointer; aspect-ratio: 16 / 9; }
+.cover-thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cover-thumb[aria-pressed="true"] { border-color: var(--accent); }
+.cover-main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.cover-prev { width: 100%; max-height: 52vh; object-fit: contain; border-radius: 10px; background: #000; }
+.cover-side textarea, .cover-side input { width: 100%; box-sizing: border-box; }
+@media (max-width: 760px) { .cover-thumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cover-main { grid-template-columns: 1fr; } .cover-prev { max-height: 40vh; } }

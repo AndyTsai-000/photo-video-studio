@@ -69,7 +69,7 @@ const WIN = new Float64Array(N);
 for (let i = 0; i < N; i++) WIN[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
 
 async function separate(L, R, id) {
-  if (!ORT) { ORT = await import(ORT_URL + 'ort.min.mjs'); ORT.env.wasm.wasmPaths = ORT_URL; ORT.env.logLevel = 'error'; }
+  if (!ORT) { ORT = await import(ORT_URL + 'ort.min.mjs'); ORT.env.wasm.wasmPaths = ORT_URL; ORT.env.logLevel = 'error'; ORT.env.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); }
   if (!sess) {
     const bytes = await fetchCached(self.MODELS + 'sep.onnx', id);
     post({ id, type: 'stage', text: '正在載入人聲分離模型…' });
@@ -349,7 +349,13 @@ async function mixdown(onProg) {
   for (const v of V.voices) jobs.push(async () => put(await decodeUrl(v.el.src), 0, v.dur, v.start, 1, v.vol));
   for (const o of V.overlays) if (o.kind === 'video' && o.vol > 0) jobs.push(async () => put(await decodeUrl(o.el.src), o.in, o.out, o.start, 1, o.vol));
   const m = V.music;
-  if (m) jobs.push(async () => put(await decodeUrl(m.el.src), m.offset, m.offset + total, 0, 1, m.vol, m.fadeOut ? i => clamp((total - i / sr) / 2, 0, 1) : null));
+  if (m) jobs.push(async () => {
+    // 說話時配樂自動變小聲：匯出前先把每一段影片的說話位置聽完
+    const duck = typeof duckOn === 'function' && duckOn();
+    if (duck) await duckReady();
+    const g = duck ? duckCurve() : null, gl = g ? g.length - 1 : 0;   // 曲線先算好一次，逐個取樣點直接查表
+    put(await decodeUrl(m.el.src), m.offset, m.offset + total, 0, 1, m.vol, m.fadeOut || duck ? i => (m.fadeOut ? clamp((total - i / sr) / 2, 0, 1) : 1) * (g ? g[Math.min(gl, Math.round(i / sr * DUCK_RATE))] : 1) : null);
+  });
   for (let i = 0; i < jobs.length; i++) { if (onProg) onProg(i / jobs.length); await jobs[i](); }
   return out;
 }

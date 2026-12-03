@@ -89,6 +89,7 @@ function drawClip(ctx, c, local, W, H) {
   // 3D 立體：依景深重新取樣的畫面；景深還沒算好時先用慢慢推近代替
   const src3 = c.kb === '3d' && c.kind === 'image' && typeof p3Frame === 'function' ? p3Frame(c, prog) : null;
   const kb = c.kb === 'in' || (c.kb === '3d' && !src3) ? 1 + 0.18 * prog : c.kb === 'out' ? 1.18 - 0.18 * prog : 1;
+  const srcB = !src3 && c.beauty && (c.beauty.smooth || c.beauty.white) && typeof beautyFrame === 'function' ? beautyFrame(c) : null;   // 美顏
   const put = (sc, css, overlay, tg, src, op) => {
     const dw = sw * sc, dh = sh * sc, g = tg || ctx, [ox, oy] = followShift(c, dw, dh, W, H);
     g.save();
@@ -121,12 +122,12 @@ function drawClip(ctx, c, local, W, H) {
     if (!V.personCv || V.personCv.width !== W || V.personCv.height !== H) V.personCv = mk(W, H);
     const px = V.personCv.getContext('2d');
     px.clearRect(0, 0, W, H);
-    put(sc, f.css, f.overlay, px);
+    put(sc, f.css, f.overlay, px, srcB);
     put(sc, '', null, px, mask, 'destination-in');
     ctx.drawImage(V.personCv, 0, 0);
   } else {
     if (c.fit === 'blur') blurBackdrop(ctx, c, sw, sh, cover * 1.1, f.css, W, H);
-    put(sc, f.css, f.overlay, null, src3);
+    put(sc, f.css, f.overlay, null, src3 || srcB);
   }
   if (c.vig) {
     const diag = Math.hypot(W, H) / 2, g = ctx.createRadialGradient(W / 2, H / 2, diag * 0.45, W / 2, H / 2, diag);
@@ -209,10 +210,13 @@ function drawFrame() {
     const widest = Math.max(...lines.map(l => vctx.measureText(l).width));
     if (widest > W * 0.92) { size *= W * 0.92 / widest; vctx.font = '700 ' + size + 'px ' + fam; }
     vctx.globalAlpha = a; vctx.textAlign = 'center'; vctx.textBaseline = 'middle';
+    if (tx.sticker) { vctx.shadowColor = 'rgba(0,0,0,.35)'; vctx.shadowBlur = size * 0.12; vctx.shadowOffsetY = size * 0.04; }
     vctx.lineJoin = 'round'; vctx.lineWidth = size * 0.16; vctx.strokeStyle = 'rgba(0,0,0,.85)'; vctx.fillStyle = st.color;
-    const cy = H * (st.pos === 'top' ? 0.14 : st.pos === 'middle' ? 0.5 : 0.86) + (anim === 'up' ? (1 - e) * size * 0.9 : 0);
-    if (anim === 'pop') { const k = 0.6 + 0.4 * (tin < 1 ? easeBack(tin) : 1); vctx.translate(W / 2, cy); vctx.scale(k, k); vctx.translate(-W / 2, -cy); }
-    if (anim === 'blur') { const k = 1.08 - 0.08 * e; vctx.translate(W / 2, cy); vctx.scale(k, k); vctx.translate(-W / 2, -cy); if (HAS_FILTER && tin < 1) vctx.filter = 'blur(' + ((1 - e) * size * 0.22).toFixed(1) + 'px)'; }
+    let cy = H * (st.pos === 'top' ? 0.14 : st.pos === 'middle' ? 0.5 : 0.86) + (anim === 'up' ? (1 - e) * size * 0.9 : 0), cx = W / 2;
+    // 跟著物體移動：位置來自框選追蹤的結果
+    if (tx.follow && typeof followTextPos === 'function') { const fp = followTextPos(tx, c, L.local, W, H, size, lines.length); if (fp) { cx = fp.x; cy = fp.y + (anim === 'up' ? (1 - e) * size * 0.9 : 0); } }
+    if (anim === 'pop') { const k = 0.6 + 0.4 * (tin < 1 ? easeBack(tin) : 1); vctx.translate(cx, cy); vctx.scale(k, k); vctx.translate(-cx, -cy); }
+    if (anim === 'blur') { const k = 1.08 - 0.08 * e; vctx.translate(cx, cy); vctx.scale(k, k); vctx.translate(-cx, -cy); if (HAS_FILTER && tin < 1) vctx.filter = 'blur(' + ((1 - e) * size * 0.22).toFixed(1) + 'px)'; }
     // 逐字亮起：沒唸到的字是白色，唸到的字換成重點色（白字就用黃色）並發光
     const hl = /^#f{6}$/i.test(st.color) ? '#ffd24a' : st.color, total = body.replace(/\n/g, '').length;
     const lit = anim === 'karaoke' ? total * clamp((L.local - sp.s) / Math.max(0.3, (sp.e - sp.s) * 0.88), 0, 1) : 0;
@@ -228,18 +232,18 @@ function drawFrame() {
       if (st.bg) {
         const tw = vctx.measureText(lines[i] || l).width + size * 0.7;
         vctx.save(); vctx.shadowBlur = 0; vctx.fillStyle = 'rgba(0,0,0,.62)';
-        roundRectPath(vctx, W / 2 - tw / 2, y - size * 0.66, tw, size * 1.3, size * 0.2); vctx.fill(); vctx.restore();
+        roundRectPath(vctx, cx - tw / 2, y - size * 0.66, tw, size * 1.3, size * 0.2); vctx.fill(); vctx.restore();
       }
       if (anim !== 'karaoke' && anim !== 'wave' && anim !== 'bounce') {
-        if (!st.bg) vctx.strokeText(l, W / 2, y);
-        if (anim === 'glow') { vctx.fillText(l, W / 2, y); vctx.shadowBlur *= 0.4; }
-        vctx.fillText(l, W / 2, y);
+        if (!st.bg && !tx.sticker) vctx.strokeText(l, cx, y);
+        if (anim === 'glow') { vctx.fillText(l, cx, y); vctx.shadowBlur *= 0.4; }
+        vctx.fillText(l, cx, y);
         ci += l.length;
         return;
       }
       // 一個字一個字畫
       const chars = Array.from(l), ws = chars.map(ch => vctx.measureText(ch).width), lw = ws.reduce((s2, x) => s2 + x, 0);
-      let x = W / 2 - lw / 2;
+      let x = cx - lw / 2;
       vctx.textAlign = 'left';
       chars.forEach((ch, j) => {
         let dy = 0, k = 1, al = 1, col = st.color, glow = 0;
@@ -250,7 +254,7 @@ function drawFrame() {
         vctx.save();
         vctx.globalAlpha = a * al;
         vctx.translate(x + ws[j] / 2, y + dy); vctx.scale(k, k);
-        if (!st.bg) vctx.strokeText(ch, -ws[j] / 2, 0);
+        if (!st.bg && !tx.sticker) vctx.strokeText(ch, -ws[j] / 2, 0);
         vctx.fillStyle = col;
         if (glow) { vctx.shadowColor = hl; vctx.shadowBlur = glow; }
         vctx.fillText(ch, -ws[j] / 2, 0);
@@ -442,7 +446,7 @@ function tick(now) {
   preroll(L, now);
   const held = exportHold(c, now);
   if (!held) syncAudio(false);
-  if (V.music && V.music.fadeOut) setGain(V.music.el, V.music.vol * clamp((total - V.t) / 2, 0, 1));
+  if (V.music && (V.music.fadeOut || (typeof duckOn === 'function' && duckOn()))) setGain(V.music.el, V.music.vol * (V.music.fadeOut ? clamp((total - V.t) / 2, 0, 1) : 1) * (typeof duckAt === 'function' ? duckAt(V.t) : 1));
   if (V.t >= total) { finishPlayback(total); return; }
   // 這一格要跨到下一段、而且下一段有設轉場：畫布上還是這一段的最後一格，先留下來做過場
   const nx = V.clips[L.idx + 1];
@@ -541,10 +545,14 @@ async function addVideoFile(f) {
   const v = document.createElement('video');
   v.preload = 'auto'; v.playsInline = true;
   v.src = URL.createObjectURL(f);
+  const cant = () => new Error('「' + f.name + '」這支影片的格式，這個瀏覽器播放不了（常見是 iPhone 拍的 HEVC／H.265）。可以改用 Edge 或 Safari 開啟網站；或在 iPhone「設定 → 相機 → 格式」選「最相容」再拍。');
   await new Promise((res, rej) => {
     v.onloadedmetadata = res;
-    v.onerror = () => rej(new Error('這個瀏覽器無法播放「' + f.name + '」的影片格式'));
+    v.onerror = () => rej(cant());
   });
+  // 只有聲音、畫面解不開（瀏覽器不支援這種影片編碼）時，寬高會是 0
+  if (!v.videoWidth) { await new Promise(r => { v.addEventListener('loadeddata', r, { once: true }); setTimeout(r, 2500); }); if (!v.videoWidth) { URL.revokeObjectURL(v.src); throw cant(); } }
+  if (v.videoWidth * v.videoHeight > 7.5e6 && isTouchDevice() && !V.warned4k) { V.warned4k = true; toast('4K 影片在手機上剪輯會比較慢、比較耗電，匯出時建議選 1080p。', 6000); }
   if (!isFinite(v.duration)) {
     // 有些錄製檔一開始不知道長度，跳到很後面讓瀏覽器算出來
     await waitSeek(v, 1e7);
@@ -564,7 +572,7 @@ function setMusicFile(f, meta) {
   const a = new Audio();
   a.preload = 'auto';
   a.src = URL.createObjectURL(f);
-  V.music = { el: a, name: (meta && meta.title) || f.name, vol: 0.6, dur: 0, offset: 0, fadeOut: false, credit: (meta && meta.credit) || '' };
+  V.music = { el: a, file: f, name: (meta && meta.title) || f.name, vol: 0.6, dur: 0, offset: 0, fadeOut: false, credit: (meta && meta.credit) || '' };
   const m = V.music;
   a.addEventListener('loadedmetadata', () => { m.dur = isFinite(a.duration) ? a.duration : 600; rebuildTL(); vPanel(); });
   a.addEventListener('error', () => { if (V.music === m) { V.music = null; rebuildTL(); vPanel(); } toast('這個瀏覽器無法播放「' + f.name + '」'); });
@@ -574,7 +582,7 @@ async function addMedia(files) {
   pause();
   for (const f of files) {
     try {
-      if (f.type.startsWith('video/')) await addVideoFile(f);
+      if (f.type.startsWith('video/') || (!f.type && /\.(mp4|mov|m4v|webm|3gp|mkv|hevc)$/i.test(f.name))) await addVideoFile(f);
       else if (f.type.startsWith('image/')) {
         const cv = await fileToCanvas(f, 3840);
         V.clips.push(newClip('image', cv, f.name, 3, thumbOf(cv, cv.width, cv.height)));
@@ -877,13 +885,18 @@ function vPanel() {
           h('button', { class: 'btn', text: '2 倍慢動作', onclick: () => slowmoClip(clip, 2) }),
           h('button', { class: 'btn', text: '4 倍慢動作', onclick: () => slowmoClip(clip, 4) })));
       }
+      if (typeof rampClip === 'function') {
+        el.append(h('h3', { text: '變速曲線' }));
+        chips(el, RAMPS, '', v => rampClip(clip, v));
+      }
       slider(el, { label: '原聲音量', min: 0, max: 200, step: 5, value: Math.round(clip.vol * 100), def: 100, fmt: v => v + '%', onInput: v => { clip.vol = v / 100; if (V.active === clip) setGain(clip.alt || clip.el, clip.vol); } });
     } else {
       slider(el, { label: '顯示長度', min: 0.5, max: 15, step: 0.5, value: clip.out, def: 3, fmt: v => v + ' 秒', onStart: pause, onInput: v => { clip.out = v; rebuildTL(); seek(Math.min(V.t, totalDur())); } });
     }
     smartPanel(root, clip);
-    el = group(root, 'clip.text', '文字');
+    el = group(root, 'clip.text', '文字、貼圖');
     el.append(h('button', { class: 'btn primary wide', text: '加一段文字', onclick: () => addClipText(clip) }));
+    if (typeof stickerPanel === 'function') stickerPanel(el, clip);
     const mine = V.texts.filter(t => t.clip === clip.id && !t.auto);
     if (mine.length) {
       el.append(h('div', { class: 'chips' }, mine.map(t => h('button', {
@@ -968,6 +981,7 @@ function vPanel() {
       st.font = v; drawFrame();
       if (document.fonts && document.fonts.load) document.fonts.load('700 40px ' + FONTS[v][1], text.text).then(drawFrame, () => {});
     });
+    if (!text.auto && typeof followPanel === 'function') followPanel(root, text, owner);
     if (!text.auto) {
       chips(group(root, 'vtext.anim', '出現動畫'), V_TEXT_ANIM, st.anim || 'fade', v => { st.anim = v; seek(clipStart(owner) + clamp((text.at - base) / k, 0, clipDur(owner)) + 0.02); });
     } else {
@@ -1020,6 +1034,10 @@ function vPanel() {
     slider(el, { label: '配樂音量', min: 0, max: 100, step: 5, value: Math.round(m.vol * 100), def: 60, fmt: v => v + '%', onInput: v => { m.vol = v / 100; setGain(m.el, m.vol); } });
     slider(el, { label: '從音樂的哪裡開始', min: 0, max: Math.max(1, Math.floor(m.dur) - 1), step: 1, value: Math.min(m.offset, Math.max(0, Math.floor(m.dur) - 1)), def: 0, fmt: v => fmtTime(v).replace(/\.0$/, ''), onStart: pause, onInput: v => { m.offset = v; rebuildTL(); } });
     el.append(h('button', { class: 'btn wide', 'aria-pressed': String(m.fadeOut), text: '影片結尾音樂淡出', onclick: () => { m.fadeOut = !m.fadeOut; setGain(m.el, m.vol); vPanel(); } }));
+    if (typeof duckOn === 'function') {
+      el.append(h('button', { class: 'btn wide', 'aria-pressed': String(V.duck !== false), text: '有人說話時配樂自動變小聲：' + (V.duck !== false ? '開' : '關'), title: '影片裡有人說話、或有錄音和配音的地方，配樂自動降低，說完再回來', onclick: () => { V.duck = V.duck === false; if (V.duck) duckReady(); setGain(m.el, m.vol); vPanel(); } }));
+      if (V.duck !== false) duckReady();
+    }
     if (m.credit) {
       el.append(h('p', { text: '這首需要標示作者。公開發表影片時，請把下面這段文字放在說明欄：' }), h('p', { class: 'credit', text: m.credit }));
       el.append(h('button', {
@@ -1040,8 +1058,9 @@ function vPanel() {
   el.append(h('p', { class: 'hint', text: '橫式影片改成直式 9:16 時特別好用：人走到哪，畫面就跟到哪。' }));
   el = group(root, 'proj.aspect', '畫面比例');
   chips(el, [['16:9', '橫式 16:9'], ['9:16', '直式 9:16'], ['1:1', '方形 1:1'], ['4:5', '4:5']], V.aspect, v => { V.aspect = v; setVideoSize(); });
-  const shotBody = group(root, 'proj.shot', '擷取畫面、定格、字幕檔');
+  const shotBody = group(root, 'proj.shot', '封面、擷取畫面、定格、字幕檔');
   el = shotBody;
+  if (typeof openCoverMaker === 'function') el.append(h('button', { class: 'btn primary wide', text: '製作影片封面', title: '自動挑好看的畫面，加上大標題，匯出成 YouTube、IG 封面', onclick: openCoverMaker }));
   el.append(h('button', { class: 'btn wide', text: '把目前畫面送到「修圖」', onclick: snapshotToPhoto }));
   el.append(h('button', { class: 'btn wide', text: '在播放頭插入定格畫面', onclick: addFreezeFrame }));
   el = group(root, 'proj.mark', '浮水印、Logo' + (V.mark ? '（已加入）' : ''));
@@ -1599,7 +1618,7 @@ function elId(el) {
   return elIds.get(el);
 }
 function vKey() {
-  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx, c.stab || '', c.blur ? c.blur.ver : 0, c.anime || '']), V.texts, V.aspect]);
+  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx, c.stab || '', c.blur ? c.blur.ver : 0, c.anime || '', c.beauty || null]), V.texts, V.aspect]);
 }
 function vCommit() {
   const k = vKey();

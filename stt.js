@@ -18,6 +18,7 @@ function saveSttPrefs() {
 const STT_WORKER_SRC = `
 import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
 env.allowLocalModels = false;
+try { env.backends.onnx.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); } catch (e) { /* 舊版沒有 */ }
 let pipe = null, pipeModel = '';
 self.onmessage = async e => {
   const { audio, model, language } = e.data;

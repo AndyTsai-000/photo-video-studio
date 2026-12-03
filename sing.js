@@ -37,7 +37,7 @@ async function fetchCached(url, id, part) {
   return buf;
 }
 async function load(id) {
-  if (!ORT) { ORT = await import(ORT_URL + 'ort.min.mjs'); ORT.env.wasm.wasmPaths = ORT_URL; ORT.env.logLevel = 'error'; }
+  if (!ORT) { ORT = await import(ORT_URL + 'ort.min.mjs'); ORT.env.wasm.wasmPaths = ORT_URL; ORT.env.logLevel = 'error'; ORT.env.wasm.numThreads = (self.crossOriginIsolated ? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) : 1); }
   const make = async (bytes, gpu) => {
     if (gpu && self.navigator && navigator.gpu && !self.NOGPU) { try { const s = await ORT.InferenceSession.create(bytes, { executionProviders: ['webgpu'], graphOptimizationLevel: 'basic' }); self.EP = 'webgpu'; return s; } catch (e) { /* 改用處理器 */ } }
     self.EP = 'wasm';

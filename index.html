@@ -4,6 +4,12 @@
 <title>映刻 Studio</title>
 <meta name="apple-mobile-web-app-title" content="映刻">
 <meta name="application-name" content="映刻">
+<meta name="theme-color" content="#0f0e13">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap">
 <link rel="stylesheet" href="app.css">
 
@@ -241,16 +247,30 @@
   if (/(^|[^a-z])Line\//i.test(navigator.userAgent) && !/[?&]openExternalBrowser=1/.test(location.search)) {
     location.replace(location.pathname + (location.search ? location.search + '&' : '?') + 'openExternalBrowser=1' + location.hash);
   }
+  // Service Worker：讓 AI 能用多核心（跨來源隔離）、網站可以安裝成 App。只在 GitHub Pages 和本機測試時啟用
+  (function () {
+    if (!('serviceWorker' in navigator) || !/github\.io$|^localhost$|^127\.0\.0\.1$/.test(location.hostname)) return;
+    navigator.serviceWorker.register('sw.js').then(function () {
+      // 第一次安裝時網頁還沒被它接管，重新整理一次才會變成多核心模式（只做一次；Safari 不支援，就不重整）
+      if (navigator.serviceWorker.controller || window.crossOriginIsolated || !/Chrome|Chromium|Edg|Firefox/.test(navigator.userAgent) || /Version\/[\d.]+ .*Safari/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent)) return;
+      try { if (sessionStorage.getItem('swReload')) return; sessionStorage.setItem('swReload', '1'); } catch (e) { return; }
+      navigator.serviceWorker.ready.then(function () {
+        // 使用者已經開始做東西就不要重整，下次開啟自然會是新模式
+        var app = document.getElementById('app'); if (app && app.dataset.mode !== 'home') return;
+        location.reload();
+      });
+    }).catch(function () { /* 不支援就算了，網站照常使用 */ });
+  })();
   // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
   (function () {
-    var VERSION = '77', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
+    var VERSION = '78', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
     window.APP_VERSION = VERSION;
     if (bust) {
       var css = document.createElement('link');
       css.rel = 'stylesheet'; css.href = 'app.css' + bust;
       document.head.appendChild(css);
     }
-    ['core', 'ai', 'photo', 'collage', 'video', 'fx', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'sing', 'mv', 'prod', 'photo3d', 'anime', 'vpro', 'convert', 'ui', 'main'].forEach(function (name) {
+    ['core', 'ai', 'photo', 'collage', 'video', 'fx', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'sing', 'mv', 'prod', 'photo3d', 'anime', 'vpro', 'convert', 'ui', 'main', 'draft'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = name + '.js' + bust; s.async = false;
       document.body.appendChild(s);
