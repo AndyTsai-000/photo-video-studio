@@ -6,8 +6,8 @@ const VCONV_FMTS = [['mp4', 'MP4 影片（壓縮）'], ['mp3', '只要聲音（M
 const VCONV_RES = [[0, '原尺寸'], [1080, '1080p'], [720, '720p'], [480, '480p']];
 const VCONV_Q = [['high', '高畫質'], ['mid', '一般（推薦）'], ['low', '最小檔案']];
 const VCONV_BPP = { high: 0.13, mid: 0.075, low: 0.042 };
-const MP4BOX_URL = 'https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js';
-const LAME_URL = 'https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js';
+const MP4BOX_URL = 'mp4box.all.min.js';   // mp4box@0.5.2，放在網站裡（Claude 版也能用）
+const LAME_URL = 'lame.min.js';   // lamejs@1.2.1
 try { const s = JSON.parse(localStorage.getItem('vconvOpt') || '{}'); if (VCONV_FMTS.some(f => f[0] === s.fmt)) VCONV.fmt = s.fmt; if (VCONV_RES.some(r => r[0] === s.res)) VCONV.res = s.res; if (VCONV_Q.some(q => q[0] === s.q)) VCONV.q = s.q; } catch (e) { /* 略過 */ }
 const vconvSaveOpt = () => { try { localStorage.setItem('vconvOpt', JSON.stringify({ fmt: VCONV.fmt, res: VCONV.res, q: VCONV.q })); } catch (e) { /* 略過 */ } };
 function isVideoConvFile(f) { return (f.type || '').startsWith('video/') || /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(f.name || ''); }
@@ -88,9 +88,11 @@ async function runVconv() {
     try {
       const prog = (p, txt) => aiStatus(label + (txt || '正在轉檔…') + (p > 0.03 ? '（' + Math.round(p * 100) + '%）' : ''), p);
       let blob, ext;
-      if (VCONV.fmt === 'mp4') { blob = await vconvVideo(it.file, prog); ext = 'mp4'; }
-      else if (VCONV.fmt === 'm4a') { blob = await vconvM4a(it.file, prog); ext = 'm4a'; }
-      else { blob = await vconvMp3(it.file, prog); ext = 'mp3'; }
+      // 瀏覽器自己解不開（多半是 HEVC）：改用相容模式（網頁版 FFmpeg）
+      const compat = async (e, fn) => { if (!/^(codec|noaudio|demux)$/.test(e.message)) throw e; return fn(); };
+      if (VCONV.fmt === 'mp4') { try { blob = await vconvVideo(it.file, prog); } catch (e) { blob = await compat(e, () => ffmpegTranscode(it.file, { res: VCONV.res, q: VCONV.q, w: it.w, h: it.h }, prog)); } ext = 'mp4'; }
+      else if (VCONV.fmt === 'm4a') { try { blob = await vconvM4a(it.file, prog); } catch (e) { blob = await compat(e, () => ffmpegAudio(it.file, 'm4a', prog)); } ext = 'm4a'; }
+      else { try { blob = await vconvMp3(it.file, prog); } catch (e) { blob = await compat(e, () => ffmpegAudio(it.file, 'mp3', prog)); } ext = 'mp3'; }
       let name = convBase(it.file.name) + '.' + ext;
       if (name.toLowerCase() === it.file.name.toLowerCase()) name = convBase(it.file.name) + '_壓縮.' + ext;
       it.out = { name, blob };
@@ -98,7 +100,7 @@ async function runVconv() {
     } catch (e) {
       if (e.message === 'cancelled') { it.err = ''; break; }
       fail++;
-      it.err = { codec: '這支影片的編碼（多半是 iPhone 的 HEVC）這台裝置解不開。請在 iPhone「設定 > 相機 > 格式」改成「最相容」再拍，或用 Safari 開這個網站轉。', noaudio: '這個檔案沒有聲音', novideo: '這個檔案沒有畫面', load: '下載不到轉檔程式，請確認網路' }[e.message] || '轉檔失敗：瀏覽器讀不了這個影片';
+      it.err = { codec: '這支影片的編碼這台裝置解不開，相容模式也轉不了。請在 iPhone「設定 > 相機 > 格式」改成「最相容」再拍，或用 Safari 開這個網站轉。', ffload: '下載不到相容模式的轉檔程式（約 31MB），請確認網路後再試一次', ffmem: '影片太大，相容模式轉不了（最多約 1.5GB），請先剪短一點', noaudio: '這個檔案沒有聲音', novideo: '這個檔案沒有畫面', load: '下載不到轉檔程式，請確認網路' }[e.message] || '轉檔失敗：瀏覽器讀不了這個影片';
       console.warn(e);
     }
     if (MODE === 'conv') convPanel();
@@ -342,4 +344,121 @@ async function vconvMp3(file, prog) {
   const end = enc.flush();
   if (end.length) parts.push(new Uint8Array(end));
   return new Blob(parts, { type: 'audio/mpeg' });
+}
+
+// ── 相容模式：網頁版 FFmpeg（瀏覽器自己解不開的影片，例如 Windows 上的 iPhone HEVC 影片）──
+// 第一次使用要下載約 31MB，之後存在瀏覽器裡。速度比一般轉檔慢（影片長度的 1～3 倍），所以只在需要時才用
+const FFM = { ff: null, loading: null, url: 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/', core: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm/' };
+async function ffmFetch(url, type, onProg) {
+  let cache = null;
+  try { cache = await caches.open('yingke-ffmpeg'); const hit = await cache.match(url); if (hit) return URL.createObjectURL(new Blob([await hit.arrayBuffer()], { type })); } catch (e) { cache = null; }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('ffload');
+  const total = +res.headers.get('content-length') || 0, rd = res.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (onProg && total) onProg(got / total); }
+  const blob = new Blob(parts, { type });
+  if (cache) cache.put(url, new Response(blob)).catch(() => {});
+  return URL.createObjectURL(blob);
+}
+async function ffmpegLoad() {
+  if (FFM.ff) return FFM.ff;
+  if (!FFM.loading) FFM.loading = (async () => {
+    try {
+      const { FFmpeg } = await import(FFM.url + 'index.js');
+      const ff = new FFmpeg();
+      // 跨網域的 worker 不能直接開：用一個小 blob 去 import
+      const worker = URL.createObjectURL(new Blob(['import "' + FFM.url + 'worker.js";'], { type: 'text/javascript' }));
+      const coreURL = await ffmFetch(FFM.core + 'ffmpeg-core.js', 'text/javascript');
+      const wasmURL = await ffmFetch(FFM.core + 'ffmpeg-core.wasm', 'application/wasm', p => aiStatus('第一次使用相容模式，正在下載轉檔程式…（約 31MB，之後不用再下載）', p));
+      await ff.load({ classWorkerURL: worker, coreURL, wasmURL });
+      FFM.ff = ff;
+      return ff;
+    } catch (e) { FFM.loading = null; console.warn(e); throw new Error('ffload'); }
+  })();
+  return FFM.loading;
+}
+async function ffmpegRun(file, args, outName, prog, label) {
+  if (file.size > 1.5e9) throw new Error('ffmem');
+  const ff = await ffmpegLoad();
+  const inName = 'in.' + ((file.name || '').split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const onP = ({ progress }) => { if (progress >= 0 && progress <= 1) prog(progress, label); };
+  ff.on('progress', onP);
+  const stop = setInterval(() => { if (VP.cancel) ff.terminate(); }, 300);
+  try {
+    prog(0.01, label);
+    await ff.writeFile(inName, new Uint8Array(await file.arrayBuffer()));
+    const code = await ff.exec(['-i', inName, ...args, outName]);
+    if (VP.cancel) throw new Error('cancelled');
+    const data = await ff.readFile(outName);
+    if (code !== 0 || !data || !data.length) throw new Error('codec');
+    return data;
+  } catch (e) {
+    if (VP.cancel) { FFM.ff = null; FFM.loading = null; throw new Error('cancelled'); }
+    if (/terminate|memory|OOM/i.test(e && e.message)) { FFM.ff = null; FFM.loading = null; }
+    throw e.message === 'ffload' || e.message === 'ffmem' ? e : new Error('codec');
+  } finally {
+    clearInterval(stop);
+    try { ff.off('progress', onP); } catch (e) { /* 略過 */ }
+    if (FFM.ff) { try { await ff.deleteFile(inName); } catch (e) { /* 略過 */ } try { await ff.deleteFile(outName); } catch (e) { /* 略過 */ } }
+  }
+}
+// 轉成 H.264 MP4（會自動轉正直拍的影片）
+async function ffmpegTranscode(file, opt, prog) {
+  const r = opt.res || 0, crf = { high: 21, mid: 25, low: 29 }[opt.q || 'mid'];
+  const vf = r ? ['-vf', "scale='if(lt(iw,ih),min(iw," + r + "),-2)':'if(lt(iw,ih),-2,min(ih," + r + "))'"] : [];
+  // 檔案大小上限跟一般轉檔一樣（ultrafast 不限制的話檔案會很大）
+  const [mw, mh] = opt.w ? vconvDims(opt.w, opt.h) : (r ? [Math.round(r * 16 / 9), r] : [1920, 1080]);
+  const VQ = VCONV.q; VCONV.q = opt.q || 'mid';
+  const maxr = Math.round(vconvBitrate(mw, mh, 30) * 1.3);
+  VCONV.q = VQ;
+  const data = await ffmpegRun(file, [...vf, '-c:v', 'libx264', '-preset', 'superfast', '-crf', String(crf), '-maxrate', String(maxr), '-bufsize', String(maxr * 2), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'], 'out.mp4', prog, '相容模式轉檔中（比較慢，請稍等）…');
+  return new Blob([data], { type: 'video/mp4' });
+}
+async function ffmpegAudio(file, fmt, prog) {
+  if (fmt === 'm4a') {
+    const data = await ffmpegRun(file, ['-vn', '-c:a', 'aac', '-b:a', '160k'], 'out.m4a', prog, '相容模式取出聲音中…');
+    return new Blob([data], { type: 'audio/mp4' });
+  }
+  // MP3：FFmpeg 先解成 WAV，再用 lamejs 壓成 MP3
+  const wav = await ffmpegRun(file, ['-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le'], 'out.wav', prog, '相容模式取出聲音中…');
+  return vconvMp3(new File([wav], 'a.wav', { type: 'audio/wav' }), prog);
+}
+// 剪輯、拼圖加入瀏覽器解不開的影片：問要不要轉一份相容的再加入
+const COMPAT_Q = [];
+function offerCompat(f) {
+  COMPAT_Q.push(f);
+  if (COMPAT_Q.length > 1) return;
+  const next = () => {
+    const file = COMPAT_Q[0];
+    if (!file) return;
+    const card = $('#dlgCard'), done = () => { $('#dlg').hidden = true; COMPAT_Q.shift(); setTimeout(next, 50); };
+    card.replaceChildren(h('h2', { text: '這支影片要先轉換' }),
+      h('p', { text: '「' + file.name + '」的格式（多半是 iPhone 的 HEVC）這個瀏覽器播放不了。可以用「相容模式」在你的裝置上轉成一般的 MP4 再加入，畫質幾乎一樣。' }),
+      h('p', { class: 'hint', text: '第一次要下載約 31MB 的轉檔程式；轉換時間大約是影片長度的 1～3 倍，轉的時候可以繼續做別的事。' }),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', text: '不要', onclick: done }),
+        h('button', { class: 'btn primary', text: '轉換後加入', onclick: async () => {
+          $('#dlg').hidden = true;
+          if (VP.busy) { toast('上一個處理還在進行，請等它完成再試一次'); COMPAT_Q.shift(); setTimeout(next, 50); return; }
+          VP.busy = true; VP.cancel = false;
+          const t0 = performance.now();
+          try {
+            const b = await ffmpegTranscode(file, { res: 1080, q: 'high' }, (p, lb) => aiStatus(lb.replace('…', '') + '（' + Math.round(p * 100) + '%）' + vpEta(t0, p), p));
+            aiStatus(null);
+            VP.busy = false;
+            const nf = new File([b], file.name.replace(/\.[^.]+$/, '') + '.mp4', { type: 'video/mp4' });
+            if (MODE === 'collage' && typeof addCollageFiles === 'function') await addCollageFiles([nf]);
+            else await addMedia([nf]);
+            toast('已轉換並加入「' + nf.name + '」', 4000);
+          } catch (e) {
+            aiStatus(null);
+            if (e.message !== 'cancelled') toast(e.message === 'ffload' ? '下載不到相容模式的轉檔程式，請確認網路後再試一次' : e.message === 'ffmem' ? '影片太大（超過 1.5GB），相容模式轉不了' : '相容模式也轉不了這支影片', 6000);
+          }
+          VP.busy = false;
+          COMPAT_Q.shift(); setTimeout(next, 50);
+        } })));
+    $('#dlg').hidden = false;
+  };
+  next();
 }

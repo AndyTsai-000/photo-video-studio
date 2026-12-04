@@ -247,7 +247,7 @@ async function addCollageFiles(files) {
   if (nvNew) toast('正在讀取 ' + nvNew + ' 段影片…', 20000);
   // 全部同時讀，不用一個等一個
   const items = await Promise.all(pick.map(f => (isCollageVideo(f) ? collageVideoItem(f) : fileToCanvas(f, 2400).then(cv => ({ cv, ox: 0.5, oy: 0.5, zoom: 1 })))
-    .catch(() => { toast('無法讀取 ' + f.name + (isCollageVideo(f) ? '，這個瀏覽器可能不支援這種影片格式' : '')); return null; })));
+    .catch(() => { if (isCollageVideo(f) && typeof offerCompat === 'function') offerCompat(f); else toast('無法讀取 ' + f.name); return null; })));
   for (const it of items) if (it) C.imgs.push(it);
   if (C.imgs.length !== before) C.layout = 0;
   C.sel = -1;

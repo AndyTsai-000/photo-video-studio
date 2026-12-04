@@ -87,6 +87,7 @@ async function openForMode(files) {
 const PHOTO_SIZES = [['0', '原始大小'], ['1080', '長邊 1080'], ['1920', '長邊 1920'], ['2560', '長邊 2560'], ['3840', '長邊 3840（4K）'], ['x2', '放大 2 倍']];
 function closeExportDialog() { $('#dlg').hidden = true; stopMusicPreview(); voiceDialogClosed(); }
 function openExportDialog() {
+  if (MODE === 'video' && typeof VP !== 'undefined' && VP.busy) { toast('還有影片片段在背景處理，完成後再匯出（進度在上方）', 5000); return; }
   const mode = MODE, e = EXP[mode], card = $('#dlgCard');
   if (mode === 'video' && totalDur() <= 0) { toast('先加入影片或圖片'); return; }
   if (mode === 'collage' && !C.imgs.length) { toast('先加入圖片'); return; }

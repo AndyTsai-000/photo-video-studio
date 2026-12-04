@@ -1004,3 +1004,6 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .tpl-thumbs { grid-template-columns: repeat(2, 1fr); }
 .tpl-thumbs button canvas { aspect-ratio: auto; height: auto; }
 .conv-meta .hint { display: block; font-size: 12px; margin-top: 2px; }
+/* 背景處理：縮小到右下角 */
+.ai-bar.mini { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); left: auto; right: 16px; transform: none; width: 230px; padding: 8px 10px; cursor: pointer; }
+.ai-bar.mini #aiText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }

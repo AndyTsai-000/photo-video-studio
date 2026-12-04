@@ -541,7 +541,7 @@ async function replaceClip(c, buffer, name, mapText) {
   try { await addVideoFile(file); } finally { STT.auto = stt; }
   const nc = V.clips.pop();
   if (V.clips.length !== before || !nc) throw new Error('add');
-  Object.assign(nc, { speed: c.speed, vol: c.vol, filter: c.filter, b: c.b, c: c.c, s: c.s, fit: c.fit, rot: c.rot, flip: c.flip, zoom: c.zoom, trans: c.trans, kb: c.kb, vig: c.vig, fx: c.fx, fadeIn: c.fadeIn, fadeOut: c.fadeOut, cap: { ...c.cap }, capOn: c.capOn });
+  Object.assign(nc, { speed: c.speed, vol: c.vol, filter: c.filter, b: c.b, c: c.c, s: c.s, fit: c.fit, rot: c.rot, flip: c.flip, zoom: c.zoom, trans: c.trans, kb: c.kb, vig: c.vig, fx: c.fx, fadeIn: c.fadeIn, fadeOut: c.fadeOut, cap: { ...c.cap }, capOn: c.capOn, beauty: c.beauty, lut: c.lut, clar: c.clar });
   V.texts = V.texts.filter(t => {
     if (t.clip !== c.id) return true;
     const r = mapText(t);

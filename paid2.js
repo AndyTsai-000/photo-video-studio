@@ -57,7 +57,7 @@ function vidFaceOps(f, slim, eye) {
 // ── 每格後製（WebGL）：瘦臉大眼 → 保邊磨皮、美白 → 調色檔 ──
 const PF = { gl: null, cv: null, failed: false, key: '', lutFor: null };
 const PF_FS = `precision highp float;
-uniform sampler2D u; uniform sampler2D lt; uniform vec2 px, sz; uniform float sm, wh, ln, la; uniform int no; uniform vec4 oa[16]; uniform vec4 ob[16];
+uniform sampler2D u; uniform sampler2D lt; uniform vec2 px, px2, sz; uniform float sm, wh, ln, la, sh, dn; uniform int no; uniform vec4 oa[16]; uniform vec4 ob[16];
 varying vec2 v;
 float skin(vec3 c) {
   float y = dot(c, vec3(.299, .587, .114)), cb = (c.b - y) * .564 + .5, cr = (c.r - y) * .713 + .5;
@@ -84,6 +84,19 @@ vec3 lut3(vec3 c) {
 void main() {
   vec2 sv = no > 0 ? warp(v * sz) / sz : v;
   vec3 c = texture2D(u, sv).rgb;
+  if (sh > 0. || dn > 0.) {
+    // 快速清晰：保邊降噪（相近顏色才平均）＋銳利化（加回細節）
+    vec3 acc2 = c, bl = vec3(0.); float ws2 = 1.;
+    for (int i = 0; i < 12; i++) {
+      float a = float(i) * 2.39996, r = 1. + float(i) * .25;
+      vec3 s = texture2D(u, sv + vec2(cos(a), sin(a)) * r * px2).rgb;
+      float d = distance(s, c), w = exp(-d * d * 40.);
+      acc2 += s * w; ws2 += w; bl += s;
+    }
+    bl /= 12.;
+    vec3 den = mix(c, acc2 / ws2, dn);
+    c = clamp(den + (den - bl) * sh * 1.6, 0., 1.);
+  }
   if (sm > 0. || wh > 0.) {
     float k = skin(c);
     vec3 acc = c; float ws = 1.;
@@ -119,7 +132,7 @@ function pfInit() {
   gl.activeTexture(gl.TEXTURE0); PF.frameTex = tex();
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   const U = n => gl.getUniformLocation(pr, n);
-  PF.u = { u: U('u'), lt: U('lt'), px: U('px'), sz: U('sz'), sm: U('sm'), wh: U('wh'), ln: U('ln'), la: U('la'), no: U('no'), oa: U('oa'), ob: U('ob') };
+  PF.u = { u: U('u'), lt: U('lt'), px: U('px'), px2: U('px2'), sh: U('sh'), dn: U('dn'), sz: U('sz'), sm: U('sm'), wh: U('wh'), ln: U('ln'), la: U('la'), no: U('no'), oa: U('oa'), ob: U('ob') };
   gl.uniform1i(PF.u.u, 0); gl.uniform1i(PF.u.lt, 1);
   PF.gl = gl; PF.cv = cv;
 }
@@ -138,8 +151,8 @@ function pfLut(lut) {
   PF.lutFor = d;
 }
 function clipPostFrame(c) {
-  const b = c.beauty || {}, lut = c.lut && c.lut.amt > 0 ? c.lut : null, shape = (b.slim || 0) + (b.eye || 0) > 0;
-  if (!b.smooth && !b.white && !shape && !lut) return null;
+  const b = c.beauty || {}, lut = c.lut && c.lut.amt > 0 ? c.lut : null, shape = (b.slim || 0) + (b.eye || 0) > 0, cl = c.clar || {};
+  if (!b.smooth && !b.white && !shape && !lut && !cl.sh && !cl.dn) return null;
   if (PF.failed) return typeof beautyFrame === 'function' && (b.smooth || b.white) ? beautyFrame(c) : null;
   try {
     if (!PF.gl) pfInit();
@@ -147,7 +160,7 @@ function clipPostFrame(c) {
     if (!sw || !sh || (c.kind === 'video' && el.readyState < 2)) return null;
     const k = Math.min(1, 1440 / Math.max(sw, sh)), w = Math.round(sw * k), hh = Math.round(sh * k);
     const f = shape ? vfFaces(c, w, hh) : null, ops = f ? vidFaceOps(f, b.slim || 0, b.eye || 0) : [];
-    const key = elId(el) + '|' + (c.kind === 'video' ? el.currentTime : 0) + '|' + (b.smooth || 0) + '|' + (b.white || 0) + '|' + (b.slim || 0) + '|' + (b.eye || 0) + '|' + ops.length + '|' + (f ? f[1].x.toFixed(1) : '') + '|' + (lut ? lut.name + lut.amt : '') + '|' + w;
+    const key = elId(el) + '|' + (c.kind === 'video' ? el.currentTime : 0) + '|' + (b.smooth || 0) + '|' + (b.white || 0) + '|' + (b.slim || 0) + '|' + (b.eye || 0) + '|' + ops.length + '|' + (f ? f[1].x.toFixed(1) : '') + '|' + (lut ? lut.name + lut.amt : '') + '|' + (cl.sh || 0) + '/' + (cl.dn || 0) + '|' + w;
     if (key === PF.key) return PF.cv;
     const gl = PF.gl;
     if (PF.cv.width !== w || PF.cv.height !== hh) { PF.cv.width = w; PF.cv.height = hh; }
@@ -158,6 +171,8 @@ function clipPostFrame(c) {
     gl.uniform1f(PF.u.la, lut ? lut.amt / 100 : 0);
     const r = Math.max(1, Math.max(w, hh) / 1280) * (0.6 + (b.smooth || 0) / 100 * 0.9);
     gl.uniform2f(PF.u.px, r / w, r / hh); gl.uniform2f(PF.u.sz, w, hh);
+    const r2 = Math.max(1, Math.max(w, hh) / 1280);
+    gl.uniform2f(PF.u.px2, r2 / w, r2 / hh); gl.uniform1f(PF.u.sh, (cl.sh || 0) / 100); gl.uniform1f(PF.u.dn, (cl.dn || 0) / 100);
     gl.uniform1f(PF.u.sm, (b.smooth || 0) / 100); gl.uniform1f(PF.u.wh, (b.white || 0) / 100);
     const A = new Float32Array(64), B = new Float32Array(64), n = Math.min(16, ops.length);
     for (let i = 0; i < n; i++) {
@@ -207,12 +222,20 @@ function paidClipPanel() {
   const _smart = smartPanel;
   smartPanel = function (root, clip) {
     _smart(root, clip);
-    if (clip.kind !== 'video') return;
-    const el = group(root, 'clip.hq', '畫質提升、補幀 60 格');
+    const cl = { sh: 0, dn: 0, ...(clip.clar || {}) };
+    const el = group(root, 'clip.hq', '畫質（快速清晰、AI 提升、60 格）' + (cl.sh || cl.dn ? '（已開啟）' : ''));
+    const setCl = (k, v) => { clip.clar = { ...cl, ...(clip.clar || {}), [k]: v }; drawFrame(); };
+    slider(el, { label: '清晰', min: 0, max: 100, value: cl.sh, def: 0, onInput: v => setCl('sh', v), onEnd: vCommit });
+    slider(el, { label: '降噪', min: 0, max: 100, value: cl.dn, def: 0, onInput: v => setCl('dn', v), onEnd: vCommit });
+    el.append(h('div', { class: 'chips' },
+      h('button', { class: 'btn', text: '快速清晰', title: '馬上套用，不用等', onclick: () => { clip.clar = { sh: 55, dn: 35 }; vPanel(); drawFrame(); vCommit(); } }),
+      h('button', { class: 'btn', text: '套用到全部片段', onclick: () => { for (const x of V.clips) x.clar = { ...(clip.clar || cl) }; drawFrame(); vCommit(); toast('全部片段都套用了一樣的清晰度'); } })));
+    if (clip.kind !== 'video') { el.append(h('p', { class: 'hint', text: '馬上套用、不用等，預覽和匯出都有效果。' })); return; }
+    el.append(h('h3', { text: '更模糊的舊影片：AI 處理（要等一下）' }));
     el.append(h('div', { class: 'btn-row two' },
       h('button', { class: 'btn', text: 'AI 畫質提升', title: '模糊、解析度低的影片變清楚', onclick: () => upscaleClip(clip) }),
       h('button', { class: 'btn', text: '補幀到 60 格', title: '每兩格中間用 AI 補一格，動作更順', onclick: () => smooth60Clip(clip) })));
-    el.append(h('p', { class: 'hint', text: '畫質提升適合 720p 以下的舊影片、截圖影片；補幀適合運動、寵物、轉場等動作多的畫面。都會重新產生這一段，比較花時間，處理時會顯示剩下的時間。' }));
+    el.append(h('p', { class: 'hint', text: '「快速清晰」馬上套用；AI 畫質提升適合 720p 以下的舊影片，補幀適合動作多的畫面，這兩個會重新產生這一段，處理時可以繼續剪別的地方。' }));
   };
 }
 {
@@ -338,6 +361,7 @@ async function dewmClip(c) {
   pause();
   VP.busy = true; VP.cancel = false;
   const t0 = performance.now();
+  aiStatus('正在準備去浮水印…', 0);
   try {
     const v = await vpVideo(c), fps = 30, n = Math.max(1, Math.round(len * fps)), N = 512;
     const sw = v.videoWidth, sh = v.videoHeight, ko = Math.min(1, 1920 / Math.max(sw, sh)), w = Math.round(sw * ko / 2) * 2, hh = Math.round(sh * ko / 2) * 2;
@@ -357,8 +381,11 @@ async function dewmClip(c) {
       mx.fillStyle = '#fff'; mx.fillRect(hx0 / sc - 1, hy0 / sc - 1, (hx1 - hx0) / sc + 2, (hy1 - hy0) / sc + 2);
       return { cx, cy, side, hole, mask: m, inC: mk(N, N) };
     });
-    // AI 每 4 格算一次（很花時間），中間的格子用前後兩次結果淡入淡出，畫面也比較不會閃
-    const K = 4, keys = [...new Set(Array.from({ length: Math.ceil(n / K) }, (_, k) => k * K).concat([n - 1]))];
+    // 看浮水印周圍的畫面動多少決定 AI 要多久算一次：幾乎不動就沿用上一次的結果，動得多才算得密；
+    // 中間的格子用前後兩次結果淡入淡出，畫面比較不會閃
+    const MAXGAP = mob ? 8 : 15, SIG = 16, sigC = mk(SIG, SIG), sigX = sigC.getContext('2d', { willReadFrequently: true });
+    const sigOf = g => jobs.map(J => { sigX.drawImage(g, J.cx, J.cy, J.side, J.side, 0, 0, SIG, SIG); return sigX.getImageData(0, 0, SIG, SIG).data.slice(); });
+    const sigDiff = (a, b) => { let d = 0, n2 = 0; a.forEach((x, k) => { for (let q = 0; q < x.length; q += 4) { d += Math.abs(x[q] - b[k][q]) + Math.abs(x[q + 1] - b[k][q + 1]) + Math.abs(x[q + 2] - b[k][q + 2]); n2 += 3; } }); return d / n2; };
     const fillAt = async () => {
       const out = [];
       for (const J of jobs) {
@@ -378,36 +405,36 @@ async function dewmClip(c) {
     };
     const pcm = await clipPcm(c), enc = await mp4Writer(w, hh, fps, !!pcm);
     const pending = [];
-    let prevKey = -1, prevFill = null, done = 0;
+    let prevKey = -1, prevFill = null, keySig = null, done = 0, aiRuns = 0;
     const emit = async (frame, a, b, t) => {
       fx.drawImage(frame, 0, 0);
       jobs.forEach((J, k) => {
         if (a) fx.drawImage(a[k], J.cx, J.cy);
-        if (b && t > 0) { fx.globalAlpha = a ? t : 1; fx.drawImage(b[k], J.cx, J.cy); fx.globalAlpha = 1; }
+        if (b && b !== a && t > 0) { fx.globalAlpha = a ? t : 1; fx.drawImage(b[k], J.cx, J.cy); fx.globalAlpha = 1; }
       });
       await enc.add(F);
       done++;
     };
     try {
-      for (const ki of keys) {
-        // 讀到下一個關鍵格為止，中間的先存著
-        for (let i = prevKey + 1; i <= ki; i++) {
-          if (VP.cancel) throw new Error('cancelled');
-          await vpSeek(v, c.in + (i + 0.5) / fps);
-          const g = mk(w, hh); g.getContext('2d').drawImage(v, 0, 0, w, hh);
-          pending.push([i, g]);
-        }
-        fx.drawImage(pending[pending.length - 1][1], 0, 0);
-        const fill = await fillAt();
-        for (const [i, g] of pending) {
-          const t = prevKey < 0 ? 1 : (i - prevKey) / (ki - prevKey);
-          await emit(g, prevFill, fill, t);
-        }
+      for (let i = 0; i < n; i++) {
+        if (VP.cancel) throw new Error('cancelled');
+        await vpSeek(v, c.in + (i + 0.5) / fps);
+        const g = mk(w, hh); g.getContext('2d').drawImage(v, 0, 0, w, hh);
+        const sig = sigOf(g), gap = i - prevKey, diff = keySig ? sigDiff(sig, keySig) : 999;
+        pending.push([i, g]);
+        // 什麼時候要再請 AI 算一次：第一格、畫面跟上次算的時候差很多、或隔太久
+        const moved = diff > 5, key = i === 0 || i === n - 1 || gap >= MAXGAP || (moved && gap >= 2);
+        if (!key) continue;
+        let fill;
+        if (prevFill && diff < 1.5) fill = prevFill;   // 幾乎沒動：直接沿用，不用再算
+        else { fx.drawImage(g, 0, 0); fill = await fillAt(); aiRuns++; keySig = sig; }
+        for (const [k2, gg] of pending) await emit(gg, prevFill, fill, prevKey < 0 ? 1 : (k2 - prevKey) / (i - prevKey));
         pending.length = 0;
-        prevKey = ki; prevFill = fill;
+        prevKey = i; prevFill = fill;
         const p = done / n;
         aiStatus('AI 正在補上浮水印底下的畫面（' + done + '／' + n + '）…' + vpEta(t0, p), p);
       }
+      VP.lastAiRuns = aiRuns;
     } finally { vpDrop(v); }
     const buf = await enc.finish(pcm);
     aiStatus(null);
@@ -566,4 +593,18 @@ function paidQuick(k, vids) {
   }
   if (k === 'hq') { openClip('clip.hq'); toast('在右邊選「AI 畫質提升」或「補幀到 60 格」', 5000); return true; }
   return false;
+}
+
+// ── 長時間的處理可以縮小到角落，繼續剪輯；做完會通知 ──
+{
+  const bar = $('#aiBar'), mini = $('#aiMini');
+  const _st = aiStatus;
+  aiStatus = function (text, progress) {
+    _st(text, progress);
+    if (text == null) { bar.classList.remove('mini'); mini.hidden = true; return; }
+    mini.hidden = !(VP.busy && MODE === 'video') || bar.classList.contains('mini');
+    if (bar.classList.contains('mini')) bar.title = text;
+  };
+  mini.addEventListener('click', e => { e.stopPropagation(); bar.classList.add('mini'); mini.hidden = true; toast('在背景處理中，可以繼續剪其他片段；做好會通知你', 4000); });
+  bar.addEventListener('click', e => { if (bar.classList.contains('mini') && e.target.id !== 'aiCancel') { bar.classList.remove('mini'); if (VP.busy) mini.hidden = false; } });
 }

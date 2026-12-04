@@ -545,7 +545,7 @@ async function addVideoFile(f) {
   const v = document.createElement('video');
   v.preload = 'auto'; v.playsInline = true;
   v.src = URL.createObjectURL(f);
-  const cant = () => new Error('「' + f.name + '」這支影片的格式，這個瀏覽器播放不了（常見是 iPhone 拍的 HEVC／H.265）。可以改用 Edge 或 Safari 開啟網站；或在 iPhone「設定 → 相機 → 格式」選「最相容」再拍。');
+  const cant = () => Object.assign(new Error('「' + f.name + '」這支影片的格式，這個瀏覽器播放不了（常見是 iPhone 拍的 HEVC／H.265）。可以改用 Edge 或 Safari 開啟網站；或在 iPhone「設定 → 相機 → 格式」選「最相容」再拍。'), { compat: true });
   await new Promise((res, rej) => {
     v.onloadedmetadata = res;
     v.onerror = () => rej(cant());
@@ -588,7 +588,11 @@ async function addMedia(files) {
         V.clips.push(newClip('image', cv, f.name, 3, thumbOf(cv, cv.width, cv.height)));
       } else if (f.type.startsWith('audio/')) setMusicFile(f);
       else toast('不支援的檔案：' + f.name);
-    } catch (e) { toast(e.message || '無法讀取 ' + f.name, 4000); }
+    } catch (e) {
+      // 瀏覽器解不開的影片（多半是 HEVC）：問要不要用相容模式轉一份再加入
+      if (e.compat && typeof offerCompat === 'function') offerCompat(f);
+      else toast(e.message || '無法讀取 ' + f.name, 4000);
+    }
   }
   rebuildTL(); vPanel(); seek(V.t);
   vCommit();
@@ -1618,7 +1622,7 @@ function elId(el) {
   return elIds.get(el);
 }
 function vKey() {
-  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx, c.stab || '', c.blur ? c.blur.ver : 0, c.anime || '', c.beauty || null, c.lut ? c.lut.name + '|' + c.lut.amt : '']), V.texts, V.aspect]);
+  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx, c.stab || '', c.blur ? c.blur.ver : 0, c.anime || '', c.beauty || null, c.lut ? c.lut.name + '|' + c.lut.amt : '', c.clar ? c.clar.sh + '/' + c.clar.dn : '']), V.texts, V.aspect]);
 }
 function vCommit() {
   const k = vKey();

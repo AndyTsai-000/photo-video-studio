@@ -225,6 +225,7 @@
 <div class="ai-bar" id="aiBar" hidden>
   <span id="aiText"></span>
   <div class="progress"><div id="aiProgress"></div></div>
+  <button id="aiMini" class="btn small" hidden>縮小，繼續剪輯</button>
   <button id="aiCancel" class="btn small">取消</button>
 </div>
 <div class="done-bar" id="doneBar" role="status" hidden>
@@ -263,7 +264,7 @@
   })();
   // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
   (function () {
-    var VERSION = '79', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
+    var VERSION = '80', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
     window.APP_VERSION = VERSION;
     if (bust) {
       var css = document.createElement('link');
