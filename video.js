@@ -89,7 +89,7 @@ function drawClip(ctx, c, local, W, H) {
   // 3D 立體：依景深重新取樣的畫面；景深還沒算好時先用慢慢推近代替
   const src3 = c.kb === '3d' && c.kind === 'image' && typeof p3Frame === 'function' ? p3Frame(c, prog) : null;
   const kb = c.kb === 'in' || (c.kb === '3d' && !src3) ? 1 + 0.18 * prog : c.kb === 'out' ? 1.18 - 0.18 * prog : 1;
-  const srcB = !src3 && c.beauty && (c.beauty.smooth || c.beauty.white) && typeof beautyFrame === 'function' ? beautyFrame(c) : null;   // 美顏
+  const srcB = src3 ? null : typeof clipPostFrame === 'function' ? clipPostFrame(c) : c.beauty && (c.beauty.smooth || c.beauty.white) && typeof beautyFrame === 'function' ? beautyFrame(c) : null;   // 美顏、瘦臉大眼、調色檔
   const put = (sc, css, overlay, tg, src, op) => {
     const dw = sw * sc, dh = sh * sc, g = tg || ctx, [ox, oy] = followShift(c, dw, dh, W, H);
     g.save();
@@ -1618,7 +1618,7 @@ function elId(el) {
   return elIds.get(el);
 }
 function vKey() {
-  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx, c.stab || '', c.blur ? c.blur.ver : 0, c.anime || '', c.beauty || null]), V.texts, V.aspect]);
+  return JSON.stringify([V.clips.map(c => [c.id, elId(c.el), c.in, c.out, c.speed, c.vol, c.filter, c.b, c.c, c.s, c.fit, c.rot, c.flip, c.zoom, c.fade, c.fadeIn, c.fadeOut, c.trans, c.kb, c.vig, c.capOn, c.cap, c.prod, c.fx, c.stab || '', c.blur ? c.blur.ver : 0, c.anime || '', c.beauty || null, c.lut ? c.lut.name + '|' + c.lut.amt : '']), V.texts, V.aspect]);
 }
 function vCommit() {
   const k = vKey();

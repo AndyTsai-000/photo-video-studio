@@ -109,10 +109,11 @@ async function convMakeZip(files) {
 function addConvFiles(files) {
   let skipped = 0;
   for (const f of files) {
+    if (typeof isVideoConvFile === 'function' && isVideoConvFile(f)) { addVconvFile(f); continue; }
     if (!isImageFile(f)) { skipped++; continue; }
     CONV.items.push({ file: f, out: null, err: '', thumb: null });
   }
-  if (skipped) toast('有 ' + skipped + ' 個檔案不是圖片，已略過');
+  if (skipped) toast('有 ' + skipped + ' 個檔案不是圖片或影片，已略過');
   convPanel();
   convThumbs();
 }
@@ -167,7 +168,7 @@ async function runConvert() {
   if (done) toast('轉好了' + (fail ? '，有 ' + fail + ' 張失敗' : '') + '，按下面的按鈕存檔', 4000);
   else toast('轉檔失敗：' + (CONV.items[0] && CONV.items[0].err || '未知原因'), 5000);
 }
-const convOuts = () => (CONV.fmt === 'pdf' ? (CONV.pdf ? [CONV.pdf] : []) : CONV.items.filter(it => it.out).map(it => it.out));
+const convOuts = () => (CONV.fmt === 'pdf' ? (CONV.pdf ? [CONV.pdf] : []) : CONV.items.filter(it => it.out).map(it => it.out)).concat(typeof VCONV !== 'undefined' ? VCONV.items.filter(it => it.out).map(it => it.out) : []);
 async function convSaveAll() {
   const outs = convOuts();
   if (!outs.length) return;
@@ -191,9 +192,10 @@ function convPanel() {
   if (!el) return;
   el.replaceChildren();
   const card = (title, hint) => { const c = h('section', { class: 'auto-card' }, h('h2', { text: title }), hint ? h('p', { text: hint }) : null); el.append(c); return c; };
-  el.append(h('h1', { text: '圖片轉檔' }), h('p', { class: 'home-lead', text: 'iPhone 的 HEIC 照片、PNG、WebP 等圖片，轉成 JPG、PNG、WebP，或把多張合成一個 PDF。都在你的裝置上轉，不會上傳。' }));
+  el.append(h('h1', { text: '轉檔、壓縮' }), h('p', { class: 'home-lead', text: '圖片：iPhone 的 HEIC、PNG、WebP 轉成 JPG、PNG、WebP，或合成一個 PDF。影片：MOV 轉 MP4、壓縮成小檔方便傳 LINE、取出聲音存成 MP3。都在你的裝置上轉，不會上傳。' }));
+  const nV = typeof VCONV !== 'undefined' ? VCONV.items.length : 0, busyAll = CONV.busy || (nV && VCONV.busy);
 
-  let c = card('1　選圖片', CONV.items.length ? '已加入 ' + CONV.items.length + ' 張。' : '可以一次選很多張，也可以直接拖進來。支援 HEIC、HEIF、JPG、PNG、WebP、GIF、BMP、AVIF、SVG。');
+  let c = card('1　選檔案', CONV.items.length || nV ? '已加入' + (CONV.items.length ? ' ' + CONV.items.length + ' 張圖片' : '') + (nV ? ' ' + nV + ' 支影片' : '') + '。' : '可以一次選很多個，也可以直接拖進來。圖片支援 HEIC、JPG、PNG、WebP、GIF、BMP、AVIF、SVG；影片支援 MP4、MOV、M4V、WebM。');
   if (CONV.items.length) {
     c.append(h('div', { class: 'conv-list' }, CONV.items.map((it, i) => h('div', { class: 'conv-row' },
       it.thumb ? h('img', { src: it.thumb, alt: '' }) : h('span', { class: 'conv-ph', text: it.err ? '!' : '…' }),
@@ -203,12 +205,16 @@ function convPanel() {
       it.out && CONV.items.filter(x => x.out).length > 1 ? h('button', { class: 'btn', text: '下載', onclick: () => saveFile(it.out.name, it.out.blob) }) : null,
       h('button', { class: 'btn conv-x', 'aria-label': '移除 ' + it.file.name, text: '×', disabled: CONV.busy, onclick: () => { CONV.items.splice(i, 1); CONV.pdf = null; convPanel(); } })))));
   }
-  const pick = h('input', { type: 'file', accept: 'image/*,.heic,.heif', multiple: true, hidden: true });
+  if (nV) vconvRows(c);
+  const pick = h('input', { type: 'file', accept: 'image/*,video/*,.heic,.heif,.mov,.m4v', multiple: true, hidden: true });
+  const has = CONV.items.length || nV;
   c.append(pick, h('div', { class: 'btn-row' },
-    h('button', { class: 'btn ' + (CONV.items.length ? '' : 'primary ') + 'wide', text: CONV.items.length ? '再加入圖片' : '選擇圖片', disabled: CONV.busy, onclick: async () => addConvFiles(await pickFiles(pick)) }),
-    CONV.items.length ? h('button', { class: 'btn wide', text: '全部清掉', disabled: CONV.busy, onclick: () => { CONV.items = []; CONV.pdf = null; convPanel(); } }) : null));
+    h('button', { class: 'btn ' + (has ? '' : 'primary ') + 'wide', text: has ? '再加入檔案' : '選擇圖片或影片', disabled: busyAll, onclick: async () => addConvFiles(await pickFiles(pick)) }),
+    has ? h('button', { class: 'btn wide', text: '全部清掉', disabled: busyAll, onclick: () => { CONV.items = []; CONV.pdf = null; if (nV) VCONV.items = []; convPanel(); } }) : null));
 
-  c = card('2　轉成什麼格式？');
+  if (nV) vconvCard(card);
+  if (!CONV.items.length && nV) { convStartCard(card); return; }
+  c = card((nV ? '3' : '2') + '　圖片轉成什麼格式？');
   chips(c, CONV_FMTS, CONV.fmt, v => { CONV.fmt = v; convSaveOpt(); convClearOut(); convPanel(); });
   c.append(h('p', { class: 'hint', text: {
     jpg: 'JPG 最通用，檔案小，LINE、臉書、Word 都能用。透明的地方會變白色。',
@@ -220,11 +226,15 @@ function convPanel() {
   c.append(h('h3', { text: '尺寸' }));
   chips(c, CONV_SIZES, CONV.size, v => { CONV.size = v; convSaveOpt(); convClearOut(); convPanel(); });
 
-  c = card('3　轉檔');
+  convStartCard(card);
+}
+function convStartCard(card) {
+  const nV = typeof VCONV !== 'undefined' ? VCONV.items.length : 0, busyAll = CONV.busy || (nV && VCONV.busy);
+  const c = card((nV && CONV.items.length ? '4' : '3') + '　轉檔');
   const outs = convOuts();
-  c.append(h('button', { class: 'btn primary wide big', text: CONV.busy ? '轉檔中…' : '開始轉檔', disabled: CONV.busy || !CONV.items.length, onclick: runConvert }));
+  c.append(h('button', { class: 'btn primary wide big', text: busyAll ? '轉檔中…' : '開始轉檔', disabled: busyAll || !(CONV.items.length || nV), onclick: async () => { if (CONV.items.length) await runConvert(); if (nV) await runVconv(); } }));
   if (outs.length) c.append(h('button', {
-    class: 'btn wide big', text: outs.length === 1 ? '下載 ' + outs[0].name : isTouchDevice() && !window.claude ? '全部存到相簿／分享（' + outs.length + ' 張）' : '全部下載（ZIP，' + outs.length + ' 個檔案）', onclick: convSaveAll
+    class: 'btn wide big', text: outs.length === 1 ? '下載 ' + outs[0].name : isTouchDevice() && !window.claude ? '全部存到相簿／分享（' + outs.length + ' 個）' : '全部下載（ZIP，' + outs.length + ' 個檔案）', onclick: convSaveAll
   }));
   if (outs.length > 1 && isTouchDevice() && !window.claude) c.append(h('p', { class: 'hint', text: 'iPhone 按下後選「儲存 ' + outs.length + ' 張影像」就會進相簿。' }));
 }

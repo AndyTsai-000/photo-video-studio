@@ -119,7 +119,7 @@ function drSig(mode) {
     }
     if (mode === 'photo') {
       if (!P.base) return '';
-      return JSON.stringify([drElId(P.base), drElId(P.paint), P.hist.length, P.redo.length, P.adj, P.preset, P.presetAmt, P.beauty, P.frame, P.fx, P.shape, P.makeup, P.hsl, P.objects.map(o => JSON.stringify(o, (k, x) => isImgLike(x) ? drElId(x) : x)), P.cut && drElId(P.cut.mask), P.tool]);
+      return JSON.stringify([drElId(P.base), drElId(P.paint), P.hist.length, P.redo.length, P.adj, P.preset, P.presetAmt, P.beauty, P.frame, P.fx, P.shape, P.makeup, P.hsl, P.objects.map(o => JSON.stringify(o, (k, x) => isImgLike(x) ? drElId(x) : x)), P.cut && drElId(P.cut.mask), P.tool, typeof paidPhotoSig === 'function' ? paidPhotoSig() : '']);
     }
     if (mode === 'collage') {
       if (!C.imgs.length) return '';

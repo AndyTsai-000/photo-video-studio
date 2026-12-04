@@ -999,3 +999,8 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .cover-prev { width: 100%; max-height: 52vh; object-fit: contain; border-radius: 10px; background: #000; }
 .cover-side textarea, .cover-side input { width: 100%; box-sizing: border-box; }
 @media (max-width: 760px) { .cover-thumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cover-main { grid-template-columns: 1fr; } .cover-prev { max-height: 40vh; } }
+
+/* 貼文模板縮圖：照實際比例顯示（限動是直的） */
+.tpl-thumbs { grid-template-columns: repeat(2, 1fr); }
+.tpl-thumbs button canvas { aspect-ratio: auto; height: auto; }
+.conv-meta .hint { display: block; font-size: 12px; margin-top: 2px; }

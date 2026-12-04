@@ -698,6 +698,7 @@ function renderPhoto(target, maxSide, opts) {
       }
       wx.putImageData(id, 0, 0);
     }
+    if (P.lut && typeof lutPass === 'function') lutPass(wc, P.lut);   // 匯入的 .cube 調色檔
     if (P.adj.blur) {
       const bl = blurCanvas(wc, P.adj.blur / 100 * Math.max(iw, ih) / 90);
       // 模糊後邊緣會變半透明，直接疊在原圖上就不會露出底色
