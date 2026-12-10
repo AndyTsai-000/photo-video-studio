@@ -1007,3 +1007,21 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 /* 背景處理：縮小到右下角 */
 .ai-bar.mini { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); left: auto; right: 16px; transform: none; width: 230px; padding: 8px 10px; cursor: pointer; }
 .ai-bar.mini #aiText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+
+/* v81：鍵盤快捷鍵表、AI 預覽、作品互傳 */
+.keys-list { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; margin: 6px 0 14px; }
+.keys-list kbd { font: 600 12px/1 var(--font-body, sans-serif); padding: 5px 8px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--raised); color: var(--fg); white-space: nowrap; justify-self: start; }
+.keys-list span { font-size: 14px; color: var(--muted); }
+.pv-video { display: block; width: 100%; max-height: 46vh; object-fit: contain; border-radius: 10px; background: #000; margin: 4px 0 10px; }
+.xf-qr { display: flex; justify-content: center; margin: 8px auto 4px; }
+.xf-qr:empty { display: none; }
+.xf-qr svg { width: min(220px, 60vw); height: auto; background: #fff; border-radius: 10px; }
+.xf-code { text-align: center; font: 700 30px/1.2 var(--font-body, sans-serif); letter-spacing: .12em; color: var(--accent); margin: 4px 0; }
+.xf-code:empty { display: none; }
+.xf-status { text-align: center; color: var(--muted); font-size: 14px; min-height: 1.4em; }
+.xf-bar { height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; margin: 10px 0 4px; }
+.xf-bar i { display: block; height: 100%; width: 0; background: var(--grad, var(--accent)); transition: width .2s; }
+.xf-input { width: 100%; box-sizing: border-box; font-size: 24px; letter-spacing: .2em; text-align: center; padding: 10px; margin: 6px 0 12px; }
+.xf-home { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.xf-home .btn { font-size: 13px; }
+.xf-send { margin-top: 10px; }

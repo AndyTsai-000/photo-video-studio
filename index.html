@@ -10,8 +10,22 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap">
-<link rel="stylesheet" href="app.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<!-- 字型不擋住畫面：先用系統字顯示，字型下載好再換上 -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" media="print" onload="this.media='all'">
+<script>
+  // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
+  (function () {
+    var VERSION = '81', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
+    window.APP_VERSION = VERSION; window.APP_BUST = bust;
+    var css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = 'app.css' + bust; css.setAttribute('blocking', 'render');
+    document.head.appendChild(css);
+  })();
+</script>
+<noscript><link rel="stylesheet" href="app.css"></noscript>
 
 <div id="app" data-mode="home">
   <header class="bar">
@@ -262,16 +276,10 @@
       });
     }).catch(function () { /* 不支援就算了，網站照常使用 */ });
   })();
-  // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
+  // 程式檔同時下載、依序執行（版本號在最上面的 head 裡）
   (function () {
-    var VERSION = '80', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
-    window.APP_VERSION = VERSION;
-    if (bust) {
-      var css = document.createElement('link');
-      css.rel = 'stylesheet'; css.href = 'app.css' + bust;
-      document.head.appendChild(css);
-    }
-    ['core', 'ai', 'photo', 'collage', 'video', 'fx', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'sing', 'mv', 'prod', 'photo3d', 'anime', 'vpro', 'convert', 'vconv', 'paid', 'paid2', 'ui', 'main', 'draft'].forEach(function (name) {
+    var bust = window.APP_BUST || '';
+    ['core', 'ai', 'photo', 'collage', 'video', 'fx', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'sing', 'mv', 'prod', 'photo3d', 'anime', 'vpro', 'convert', 'vconv', 'paid', 'paid2', 'edit2', 'ui', 'main', 'draft', 'xfer'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = name + '.js' + bust; s.async = false;
       document.body.appendChild(s);

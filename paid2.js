@@ -251,15 +251,21 @@ function paidClipPanel() {
 }
 
 // ── AI 畫質提升：每一格用 Real-ESRGAN 放大 4 倍，再縮到 1080p ──
-async function gpuAvailable() {
-  try { return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (e) { return false; }
+// 有沒有顯示卡可以加速：第一次要問瀏覽器（可能要幾秒），結果記下來
+let GPU_OK = null;
+function gpuAvailable() {
+  if (!GPU_OK) GPU_OK = (async () => { try { return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (e) { return false; } })();
+  return GPU_OK;
 }
 async function upscaleClip(c) {
   if (c.kind !== 'video') { toast('照片請用修圖的「AI 修復」提升畫質'); return; }
   if (!canReencode() || vpBusy()) return;
   const sw = c.el.videoWidth, sh = c.el.videoHeight;
   if (Math.min(sw, sh) >= 1000) { toast('這段影片已經是 1080p 的高畫質了，不需要再提升', 4500); return; }
-  const mob = isTouchDevice(), gpu = !mob && await gpuAvailable(), maxLen = mob ? 5 : gpu ? 30 : 10, len = c.out - c.in;
+  const mob = isTouchDevice();
+  if (!mob && GPU_OK === null) aiStatus('正在準備 AI 畫質提升…', 0);
+  const gpu = !mob && await gpuAvailable(), maxLen = mob ? 5 : gpu ? 30 : 10, len = c.out - c.in;
+  if (!VP.busy) aiStatus(null);
   if (len > maxLen + 0.05) { toast('AI 畫質提升一次最多 ' + maxLen + ' 秒，請先把片段修剪短一點或分割', 5500); return; }
   pause();
   VP.busy = true; VP.cancel = false;

@@ -248,10 +248,13 @@ function drawOverlays(ctx, W, H) {
     if (!overOn(o, V.t)) continue;
     const sw = o.kind === 'video' ? o.el.videoWidth : o.el.width, sh = o.kind === 'video' ? o.el.videoHeight : o.el.height;
     if (!sw || !sh || (o.kind === 'video' && o.el.readyState < 2)) continue;
-    const full = o.size >= 0.999, ow = full ? W : W * o.size, oh = full ? H : ow * sh / sw;
+    // 關鍵影格：位置、大小、旋轉、透明度可以隨時間變化
+    const q = typeof kfAt === 'function' ? kfAt(o, V.t - o.start) : null, osz = q ? q.s : o.size;
+    const full = osz >= 0.999 && !(q && q.r), ow = full ? W : W * osz, oh = full ? H : ow * sh / sw;
     let cw = ow, chh = oh;
     if (o.shape === 'circle') cw = chh = Math.min(ow, oh);
-    const cx = full ? W / 2 : o.x * W, cy = full ? H / 2 : o.y * H;
+    const cx = full ? W / 2 : (q ? q.x : o.x) * W, cy = full ? H / 2 : (q ? q.y : o.y) * H;
+    V.hits.push({ kind: 'over', id: o.id, x: cx, y: cy, w: cw, h: chh });
     let src = o.el;
     if (o.key === 'green') { const k = Math.min(1, 720 / Math.max(sw, sh)); src = keyGreen(o.el, Math.round(sw * k), Math.round(sh * k)); }
     else if (o.key === 'person') {
@@ -267,6 +270,7 @@ function drawOverlays(ctx, W, H) {
       }
     }
     ctx.save();
+    if (q) { ctx.globalAlpha = q.a; if (q.r) { ctx.translate(cx, cy); ctx.rotate(q.r * Math.PI / 180); ctx.translate(-cx, -cy); } }
     const keyed = o.key !== 'none';
     if (!keyed && !full) {
       ctx.beginPath();
@@ -293,13 +297,16 @@ function overlayPanel(root) {
   if (o.key === 'none') { el.append(h('h3', { text: '外框' })); chips(el, [['rect', '方形'], ['round', '圓角'], ['circle', '圓形']], o.shape, v => { o.shape = v; drawFrame(); }); }
   el = group(root, 'over.pos', '位置與大小', true);
   chips(el, [['tl', '左上'], ['tr', '右上'], ['c', '中間'], ['bl', '左下'], ['br', '右下'], ['full', '全畫面']], '', v => {
-    if (v === 'full') { o.size = 1; o.x = o.y = 0.5; }
-    else { if (o.size >= 0.999) o.size = 0.38; const m = 0.04 + o.size / 2; o.x = v[1] === 'l' ? m : v[1] === 'r' ? 1 - m : 0.5; o.y = v === 'c' ? 0.5 : v[0] === 't' ? 0.08 + o.size / 2.6 : 0.92 - o.size / 2.6; }
+    const p = {};
+    if (v === 'full') { p.s = 1; p.x = p.y = 0.5; }
+    else { const sz = o.size >= 0.999 ? 0.38 : o.size, m = 0.04 + sz / 2; p.s = sz; p.x = v[1] === 'l' ? m : v[1] === 'r' ? 1 - m : 0.5; p.y = v === 'c' ? 0.5 : v[0] === 't' ? 0.08 + sz / 2.6 : 0.92 - sz / 2.6; }
+    if (typeof kfSet === 'function') kfSet(o, p); else Object.assign(o, { size: p.s, x: p.x, y: p.y });
     vPanel(); drawFrame();
   });
-  slider(el, { label: '大小', min: 10, max: 100, value: Math.round(o.size * 100), def: 38, fmt: v => v + '%', onInput: v => { o.size = v / 100; drawFrame(); } });
-  slider(el, { label: '左右', min: 0, max: 100, value: Math.round(o.x * 100), def: 73, fmt: v => v + '%', onInput: v => { o.x = v / 100; drawFrame(); } });
-  slider(el, { label: '上下', min: 0, max: 100, value: Math.round(o.y * 100), def: 30, fmt: v => v + '%', onInput: v => { o.y = v / 100; drawFrame(); } });
+  const oq = typeof kfAt === 'function' ? kfAt(o, V.t - o.start) || o : o, oset = p => { if (typeof kfSet === 'function') kfSet(o, p); else Object.assign(o, p.s != null ? { size: p.s } : p); drawFrame(); };
+  slider(el, { label: '大小', min: 10, max: 100, value: Math.round((oq.s != null ? oq.s : o.size) * 100), def: 38, fmt: v => v + '%', onInput: v => oset({ s: v / 100 }) });
+  slider(el, { label: '左右', min: 0, max: 100, value: Math.round(oq.x * 100), def: 73, fmt: v => v + '%', onInput: v => oset({ x: v / 100 }) });
+  slider(el, { label: '上下', min: 0, max: 100, value: Math.round(oq.y * 100), def: 30, fmt: v => v + '%', onInput: v => oset({ y: v / 100 }) });
   el = group(root, 'over.time', '時間' + (o.kind === 'video' ? '與音量' : ''), true);
   slider(el, { label: '開始時間', min: 0, max: Math.max(0.1, totalDur()), step: 0.1, value: o.start, fmt: v => fmtTime(v), onStart: pause, onInput: v => { o.start = v; rebuildTL(); seek(v + 0.02); } });
   slider(el, { label: '長度', min: 0.5, max: Math.max(1, o.kind === 'video' ? o.srcDur - o.in : 60), step: 0.1, value: o.out - o.in, fmt: v => v.toFixed(1) + ' 秒', onStart: pause, onInput: v => { o.out = o.in + v; rebuildTL(); } });

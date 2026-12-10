@@ -165,6 +165,7 @@ function drawFrame() {
   if (c && c.kind === 'video' && c.el.readyState < 2) return; // 還沒有畫面可畫，先留著上一格
   vctx.fillStyle = '#000000';
   vctx.fillRect(0, 0, W, H);
+  V.hits = [];   // 畫面上每段文字、畫中畫的範圍：在預覽畫面上點一下就能選取、拖曳
   if (c) {
     // 轉場：播放到新片段時，用上一段的最後一格和新片段做過場
     const T = Math.min(c.transDur || TRANS_DUR, clipDur(c) / 2);   // 個別片段可以有比較長的轉場（伸縮家具接實拍）
@@ -197,7 +198,9 @@ function drawFrame() {
     if (!sp || L.local < sp.s || L.local > sp.e) continue;
     const st = tx.auto ? c.cap : tx, anim = tx.auto ? (c.cap.anim || 'none') : (st.anim || 'fade');
     const tin = clamp((L.local - sp.s) / 0.35, 0, 1), tout = clamp((sp.e - L.local) / 0.25, 0, 1), e = easeOut(tin);
-    const a = anim === 'none' ? 1 : anim === 'type' || anim === 'karaoke' || anim === 'wave' || anim === 'bounce' ? Math.min(tout, anim === 'karaoke' || anim === 'wave' ? clamp((L.local - sp.s) / 0.12, 0, 1) : 1) : Math.min(tin, tout);
+    // 關鍵影格：位置、縮放、旋轉、透明度隨時間變化（沒有設定時是 null，照原本的位置畫）
+    const kq = !tx.auto && typeof kfAt === 'function' ? kfAt(tx, L.local - sp.s) : null;
+    const a = (anim === 'none' ? 1 : anim === 'type' || anim === 'karaoke' || anim === 'wave' || anim === 'bounce' ? Math.min(tout, anim === 'karaoke' || anim === 'wave' ? clamp((L.local - sp.s) / 0.12, 0, 1) : 1) : Math.min(tin, tout)) * (kq ? kq.a : 1);
     const body = capText(tx), lines = body.split('\n');
     let size = H * st.size / 100, shown = lines;
     if (anim === 'type') {
@@ -214,7 +217,10 @@ function drawFrame() {
     vctx.lineJoin = 'round'; vctx.lineWidth = size * 0.16; vctx.strokeStyle = 'rgba(0,0,0,.85)'; vctx.fillStyle = st.color;
     let cy = H * (st.pos === 'top' ? 0.14 : st.pos === 'middle' ? 0.5 : 0.86) + (anim === 'up' ? (1 - e) * size * 0.9 : 0), cx = W / 2;
     // 跟著物體移動：位置來自框選追蹤的結果
+    if (kq) { cx = kq.x * W; cy = kq.y * H + (anim === 'up' ? (1 - e) * size * 0.9 : 0); }
     if (tx.follow && typeof followTextPos === 'function') { const fp = followTextPos(tx, c, L.local, W, H, size, lines.length); if (fp) { cx = fp.x; cy = fp.y + (anim === 'up' ? (1 - e) * size * 0.9 : 0); } }
+    if (kq && (kq.s !== 1 || kq.r)) { vctx.translate(cx, cy); vctx.rotate(kq.r * Math.PI / 180); vctx.scale(kq.s, kq.s); vctx.translate(-cx, -cy); }
+    if (!tx.auto) { const ks = kq ? kq.s : 1; V.hits.push({ kind: 'text', id: tx.id, x: cx, y: cy, w: (widest * size / (H * st.size / 100) + size * 0.4) * ks, h: (lines.length * size * 1.25 + size * 0.2) * ks }); }
     if (anim === 'pop') { const k = 0.6 + 0.4 * (tin < 1 ? easeBack(tin) : 1); vctx.translate(cx, cy); vctx.scale(k, k); vctx.translate(-cx, -cy); }
     if (anim === 'blur') { const k = 1.08 - 0.08 * e; vctx.translate(cx, cy); vctx.scale(k, k); vctx.translate(-cx, -cy); if (HAS_FILTER && tin < 1) vctx.filter = 'blur(' + ((1 - e) * size * 0.22).toFixed(1) + 'px)'; }
     // 逐字亮起：沒唸到的字是白色，唸到的字換成重點色（白字就用黃色）並發光
@@ -413,6 +419,8 @@ function pause() {
 }
 function tick(now) {
   if (!V.playing) return;
+  if (V.repairing) { V.lastTs = now; requestAnimationFrame(tick); return; }   // 正在補漏掉的格子
+
   const rawDt = (now - V.lastTs) / 1000, dt = Math.min(0.1, rawDt);
   V.lastTs = now;
   // 逐格匯出：這一輪畫面花的時間，影片會往前走多少格？快要超過一格就先放慢，不要等到漏格才調
@@ -1233,6 +1241,8 @@ function encodeByContent(E, force) {
   const a = V.active;
   if (!force && a && a.kind === 'video' && (a.el.seeking || a.el.readyState < 2)) return;
   const gap = force ? 0 : idx - E.last - 1;
+  // 影片片段漏了格：先停下來，把影片跳回漏掉的時間一格一格補畫，再接著播（每段最多補 6 次，避免一直來回）
+  if (gap > 0 && gap <= 8 && !force && a && a.kind === 'video' && !V.xf && ((E.rep || (E.rep = new Map())).get(a) || 0) < 6 && E.last >= 0 && locate((E.last + 1) / E.fps).clip === a) { E.rep.set(a, (E.rep.get(a) || 0) + 1); E.repairs = (E.repairs || 0) + gap; repairFrames(E, a, E.last + 1, idx); return; }
   if (gap > 0) { V.rate = Math.max(0.15, V.rate * (gap > 2 ? 0.5 : 0.75)); E.good = 0; E.gaps = (E.gaps || 0) + gap; }
   else if (++E.good > 20 && V.rate < 1 && (E.adv || 0) < 0.45) { V.rate = Math.min(1, V.rate * 1.12); E.good = 0; }
   // 少掉的格號用現在這格補上：輸出一定是固定格數的影片，播放器不會遇到空洞
@@ -1246,6 +1256,30 @@ function encodeByContent(E, force) {
   }
   E.dups = (E.dups || 0) + Math.max(0, idx - E.last - 1);
   E.last = idx;
+}
+async function repairFrames(E, c, from, to) {
+  V.repairing = true;
+  const v = c.el, start = clipStart(c), src = i => c.in + (i / E.fps - start) * c.speed;
+  try {
+    v.pause();
+    for (let i = from; i <= to && V.exporting && !V.cancelled; i++) {
+      await Promise.race([waitSeek(v, src(i) + 0.001), new Promise(r => setTimeout(r, 2000))]);
+      for (let k = 0; k < 40 && (v.seeking || v.readyState < 2); k++) await new Promise(r => setTimeout(r, 15));
+      V.t = i / E.fps;
+      drawFrame();
+      const key = i - E.lastKey >= E.fps * 2;
+      if (key) E.lastKey = i;
+      const frame = new VideoFrame(VC, { timestamp: Math.round(i * 1e6 / E.fps), duration: Math.round(1e6 / E.fps) });
+      try { E.ve.encode(frame, { keyFrame: key }); } catch (e) { E.error = e; }
+      frame.close();
+      E.last = i;
+    }
+  } catch (e) { /* 補不了就照舊用目前的畫面 */ }
+  V.t = Math.max(V.t, (E.last + 0.02) / E.fps);
+  V.ctEl = null;   // 重新等影片真的開始往前播
+  V.rate = Math.max(0.15, V.rate * 0.75);
+  V.repairing = false;
+  if (V.exporting && !V.cancelled) v.play().catch(() => {});
 }
 // 開始匯出前，先把很吃效能的效果（人像去背、綠幕）各跑一次，第一次啟動的等待不會算進影片裡
 async function warmEffects() {
