@@ -651,7 +651,7 @@ function rebuildTL() {
   for (const v of V.voices) {
     tv.append(h('div', {
       class: 'vbar', 'data-voice': v.id, 'aria-selected': String(V.selVoice === v.id), title: v.name,
-      style: 'left:' + v.start * pps + 'px;width:' + Math.max(14, v.dur * pps - 1) + 'px', text: (v.kind === 'tts' ? '人聲　' : '錄音　') + v.name
+      style: 'left:' + v.start * pps + 'px;width:' + Math.max(14, v.dur * pps - 1) + 'px', text: ({ tts: '人聲　', amb: '環境音　' }[v.kind] || '錄音　') + v.name
     }));
   }
   tv.hidden = !V.voices.length;
@@ -870,7 +870,7 @@ function vPanel() {
   if (!clip && !text && V.selOver && overlayPanel(root)) return;
   const voice = !clip && !text ? V.voices.find(v => v.id === V.selVoice) : null;
   if (voice) {
-    el.append(h('h2', { text: voice.kind === 'tts' ? '虛擬人聲' : '錄音' }), h('p', { text: voice.text || voice.name }));
+    el.append(h('h2', { text: { tts: '虛擬人聲', amb: '環境音效' }[voice.kind] || '錄音' }), h('p', { text: voice.text || voice.name }));
     el.append(h('button', { class: 'btn primary wide', text: '從這段的開頭播放', onclick: () => { pause(); seek(voice.start); play(); } }));
     slider(el, { label: '音量', min: 0, max: 200, step: 5, value: Math.round(voice.vol * 100), def: 100, fmt: v => v + '%', onInput: v => { voice.vol = v / 100; setGain(voice.el, voice.vol); } });
     slider(el, { label: '開始時間', min: 0, max: Math.max(0.1, totalDur()), step: 0.1, value: voice.start, fmt: v => fmtTime(v), onStart: pause, onInput: v => { voice.start = v; rebuildTL(); } });
@@ -878,7 +878,7 @@ function vPanel() {
     chips(el, AFX_FX, voice.fx || 'none', v => setVoiceFx(voice, v));
     el.append(h('button', { class: 'btn wide', text: '移到播放頭的位置（' + fmtTime(V.t) + '）', onclick: () => { pause(); voice.start = clamp(V.t, 0, Math.max(0, totalDur() - 0.1)); rebuildTL(); vPanel(); } }));
     el.append(h('p', { text: '長度 ' + voice.dur.toFixed(1) + ' 秒。超過影片結尾的部分不會被匯出。' }));
-    el.append(h('button', { class: 'btn danger wide', text: '刪除這段' + (voice.kind === 'tts' ? '人聲' : '錄音'), onclick: deleteVideoSelection }));
+    el.append(h('button', { class: 'btn danger wide', text: '刪除這段' + ({ tts: '人聲', amb: '環境音' }[voice.kind] || '錄音'), onclick: deleteVideoSelection }));
     el.append(h('button', { class: 'btn ghost wide', text: '回到影片設定', onclick: () => { V.selVoice = null; rebuildTL(); vPanel(); } }));
     return;
   }
@@ -1035,7 +1035,7 @@ function vPanel() {
   if (V.voices.length) {
     el = group(root, 'proj.voices', '錄音與人聲（' + V.voices.length + ' 段）', true);
     el.append(h('div', { class: 'chips' }, V.voices.map(v => h('button', {
-      class: 'btn', text: (v.kind === 'tts' ? '人聲：' : '錄音：') + v.name.slice(0, 10) + '　' + fmtTime(v.start), title: '調整這一段',
+      class: 'btn', text: ({ tts: '人聲：', amb: '環境音：' }[v.kind] || '錄音：') + v.name.slice(0, 10) + '　' + fmtTime(v.start), title: '調整這一段',
       onclick: () => { V.selVoice = v.id; V.sel = V.selText = null; rebuildTL(); vPanel(); }
     }))));
     el = root;

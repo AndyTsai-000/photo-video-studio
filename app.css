@@ -1025,3 +1025,6 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .xf-home { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 .xf-home .btn { font-size: 13px; }
 .xf-send { margin-top: 10px; }
+.region-colors .btn::before { content: ''; display: inline-block; width: .8em; height: .8em; border-radius: 50%; background: var(--sw); margin-right: .35em; vertical-align: -.05em; border: 1px solid rgba(128,128,128,.6); }
+#regionText, #vcmdText { display: block; width: 100%; min-height: 3.4em; margin: 6px 0 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; font-size: 15px; line-height: 1.5; resize: vertical; }
+#regionText:focus, #vcmdText:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

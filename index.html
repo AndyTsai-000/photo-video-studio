@@ -18,7 +18,7 @@
 <script>
   // 每次改版把 VERSION 加一。只有在 GitHub Pages 才加版本參數，避免瀏覽器繼續用舊的程式檔
   (function () {
-    var VERSION = '81', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
+    var VERSION = '82', bust = /github\.io$/.test(location.hostname) ? '?v=' + VERSION : '';
     window.APP_VERSION = VERSION; window.APP_BUST = bust;
     var css = document.createElement('link');
     css.rel = 'stylesheet'; css.href = 'app.css' + bust; css.setAttribute('blocking', 'render');
@@ -279,7 +279,7 @@
   // 程式檔同時下載、依序執行（版本號在最上面的 head 裡）
   (function () {
     var bust = window.APP_BUST || '';
-    ['core', 'ai', 'photo', 'collage', 'video', 'fx', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'sing', 'mv', 'prod', 'photo3d', 'anime', 'vpro', 'convert', 'vconv', 'paid', 'paid2', 'edit2', 'ui', 'main', 'draft', 'xfer'].forEach(function (name) {
+    ['core', 'ai', 'photo', 'collage', 'video', 'fx', 'stt', 'music', 'auto', 'rig', 'avatar', 'pro', 'photox', 'aicmd', 'voice', 'narrate', 'afx', 'vfx', 'song', 'sing', 'mv', 'prod', 'photo3d', 'anime', 'vpro', 'convert', 'vconv', 'paid', 'paid2', 'edit2', 'muse', 'ui', 'main', 'draft', 'xfer'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = name + '.js' + bust; s.async = false;
       document.body.appendChild(s);

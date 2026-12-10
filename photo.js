@@ -726,7 +726,7 @@ function renderPhoto(target, maxSide, opts) {
   if (ins.l > 0) drawFramed(ctx, wc, W, H, ix, iy, iw, ih, Math.round(ins.l * s), Math.round(ins.t * s));
   else ctx.drawImage(wc, ix, iy);
   if (opts.raw) return;
-  if (!opts.final && P.mark && (P.tool === 'remove' || P.tool === 'wm')) {
+  if (!opts.final && P.mark && (P.tool === 'remove' || P.tool === 'wm' || P.tool === 'region')) {
     ctx.save(); ctx.globalAlpha = 0.55; ctx.drawImage(P.mark, ix, iy, iw, ih); ctx.restore();
   }
 
@@ -870,7 +870,7 @@ $('#cropBox').addEventListener('pointerdown', e0 => {
 function activeBrush() {
   if (P.tool === 'brush') return P.brushMode;
   if (P.tool === 'retouch') return 'retouch';
-  if (P.tool === 'remove' || (P.tool === 'wm' && P.wmMode === 'brush')) return 'mark';
+  if (P.tool === 'remove' || P.tool === 'region' || (P.tool === 'wm' && P.wmMode === 'brush')) return 'mark';
   if (P.tool === 'cutout' && P.cut && P.maskBrush) return P.maskBrush;
   if (P.tool === 'beauty' && P.liqOn) return 'liquify';
   return null;
@@ -1128,11 +1128,11 @@ PV.addEventListener('pointermove', e => {
   requestRender();
 });
 const endDrag = () => {
-  const moved = drag && drag.type === 'cut' && drag.moved, marked = drag && drag.type === 'brush' && drag.br === 'mark' && P.tool === 'remove';
+  const moved = drag && drag.type === 'cut' && drag.moved, marked = drag && drag.type === 'brush' && drag.br === 'mark' && (P.tool === 'remove' || P.tool === 'region');
   drag = null; retouchEnd();
   if (moved) showTool('cutout');
-  if (marked && P.autoObj && P.markPts) { const pts = P.markPts; P.markPts = null; selectWholeObject(pts); }
-  else if (marked && P.tool === 'remove') showTool('remove');   // 出現「幫我選完整的物件」按鈕
+  if (marked && P.tool === 'remove' && P.autoObj && P.markPts) { const pts = P.markPts; P.markPts = null; selectWholeObject(pts); }
+  else if (marked) showTool(P.tool);   // 出現「幫我選完整的物件」按鈕
 };
 // 清除：塗到哪個人、動物、物品，就自動把整個範圍標成紅色
 let autoObjTold = false;
@@ -1145,7 +1145,7 @@ async function selectWholeObject(pts) {
     P.markUser = cloneCanvas(P.mark);
     P.mark.getContext('2d').drawImage(sel, 0, 0);
     requestRender();
-    if (P.tool === 'remove') showTool('remove');
+    if (P.tool === 'remove' || P.tool === 'region') showTool(P.tool);
     toast('已選好整個物件（紅色範圍）。範圍不對的話按「改回我塗的範圍」。', 6000);
   } catch (e) {
     if (e.message === 'cancelled') return;

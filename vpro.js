@@ -968,7 +968,7 @@ function duckCurve() {
   if (key === DUCK.key && DUCK.curve) return DUCK.curve;
   const R = DUCK_RATE, total = totalDur(), n = Math.ceil(total * R) + 2, tgt = new Uint8Array(n);
   const mark = (t0, t1) => { for (let i = Math.max(0, Math.floor(t0 * R)); i <= Math.min(n - 1, Math.ceil(t1 * R)); i++) tgt[i] = 1; };
-  for (const v of V.voices) if (v.vol > 0.02) mark(v.start, v.start + v.dur);
+  for (const v of V.voices) if (v.vol > 0.02 && v.kind !== 'amb') mark(v.start, v.start + v.dur);
   let cs = 0;
   for (const c of V.clips) {
     const d = clipDur(c);
